@@ -28,6 +28,7 @@ def _migrate_sqlite_columns(target_engine: Engine) -> None:
     player_migrations = {
         "skills_json": "ALTER TABLE players ADD COLUMN skills_json TEXT NOT NULL DEFAULT '[]'",
         "is_supersub": "ALTER TABLE players ADD COLUMN is_supersub INTEGER NOT NULL DEFAULT 0",
+        "image_url": "ALTER TABLE players ADD COLUMN image_url VARCHAR(1024)",
     }
     report_migrations = {
         "analysis_mode": "ALTER TABLE match_reports ADD COLUMN analysis_mode TEXT NOT NULL DEFAULT 'full'",

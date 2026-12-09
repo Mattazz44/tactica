@@ -1,8 +1,20 @@
 import { useMemo } from "react";
-import { Anchor, MoveUp, RotateCw, Shield, Target } from "lucide-react";
-import { getShortPlayerName, layoutStartingXI } from "../lib/formations";
+import {
+  AlertTriangle,
+  Anchor,
+  ArrowLeftRight,
+  Check,
+  CheckCircle2,
+  Crosshair,
+  MoveUp,
+  RotateCcw,
+  RotateCw,
+  Shield,
+  Target,
+} from "lucide-react";
+import { evaluateLineSynergy, getShortPlayerName, layoutStartingXI } from "../lib/formations";
 
-const INSTRUCTION_META = {
+export const INSTRUCTION_META = {
   Defensive: {
     code: "DEF",
     icon: Shield,
@@ -26,6 +38,18 @@ const INSTRUCTION_META = {
     icon: MoveUp,
     pill: "bg-[#BE123C] text-white",
     chip: "bg-rose-50 text-rose-900 border-rose-200 dark:bg-rose-950/60 dark:text-rose-200 dark:border-rose-500/30",
+  },
+  "Tight Marking": {
+    code: "TMK",
+    icon: Crosshair,
+    pill: "bg-[#6D28D9] text-white",
+    chip: "bg-purple-50 text-purple-900 border-purple-200 dark:bg-purple-950/60 dark:text-purple-200 dark:border-purple-500/30",
+  },
+  "Man Marking": {
+    code: "MMK",
+    icon: Crosshair,
+    pill: "bg-[#4338CA] text-white",
+    chip: "bg-indigo-50 text-indigo-900 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-200 dark:border-indigo-500/30",
   },
 };
 
@@ -87,13 +111,20 @@ function HorizontalPitchLines() {
 
 export default function TacticalPitch({
   formation,
-  playstyle,
   startingXI = [],
   individualInstructions = [],
   orientation = "vertical",
   onToggleOrientation,
   selectedPlayerName,
   onSelectPlayer,
+  swapMode = false,
+  onToggleSwapMode,
+  swapSource = null,
+  onPitchNodeTap,
+  hasLineupChanges = false,
+  onSaveLineup,
+  onResetLineup,
+  savingLineup = false,
 }) {
   const instructionsByPlayer = useMemo(() => {
     const map = new Map();
@@ -110,6 +141,8 @@ export default function TacticalPitch({
     [startingXI, orientation]
   );
 
+  const synergyLines = useMemo(() => evaluateLineSynergy(startingXI), [startingXI]);
+
   const selectedPlayer = useMemo(() => {
     if (!selectedPlayerName) return startingXI[0] || null;
     return (
@@ -122,27 +155,93 @@ export default function TacticalPitch({
     : [];
 
   return (
-    <section aria-label="2D Tactical Pitch Visualization" className="panel p-6">
+    <section aria-label="2D Tactical Pitch Visualization" className="panel p-5 sm:p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <h3 className="text-sm font-semibold text-ink">Tactical Pitch</h3>
+          <h3 className="text-sm font-semibold text-ink">2D Tactical Pitch</h3>
           <span className="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-xs font-semibold text-accent tabular-nums">
             {formation}
           </span>
         </div>
 
-        {onToggleOrientation && (
-          <button
-            type="button"
-            onClick={onToggleOrientation}
-            aria-label={`Switch pitch to ${orientation === "vertical" ? "landscape" : "vertical"} view`}
-            className="hidden min-h-[36px] items-center gap-1.5 rounded-lg bg-muted px-3 text-xs font-medium text-ink transition-colors hover:bg-muted-hover md:inline-flex"
-          >
-            <RotateCw className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-            <span>{orientation === "vertical" ? "Landscape" : "Vertical"}</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onToggleSwapMode && (
+            <button
+              type="button"
+              aria-pressed={swapMode}
+              onClick={onToggleSwapMode}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                swapMode
+                  ? "border-accent-line bg-accent-soft text-accent"
+                  : "border-line bg-muted text-ink hover:bg-muted-hover"
+              }`}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{swapMode ? "Swap Active" : "Tap-to-Swap"}</span>
+            </button>
+          )}
+
+          {onToggleOrientation && (
+            <button
+              type="button"
+              onClick={onToggleOrientation}
+              aria-label={`Switch pitch to ${orientation === "vertical" ? "landscape" : "vertical"} view`}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-muted px-3 text-xs font-medium text-ink transition-colors hover:bg-muted-hover"
+            >
+              <RotateCw className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+              <span>{orientation === "vertical" ? "Landscape" : "Vertical"}</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Tap-to-Swap Live Prompt Banner */}
+      {swapMode && (
+        <div
+          role="status"
+          className="mb-3.5 rounded-xl border border-accent-line bg-accent-soft px-3.5 py-2.5 text-xs text-ink"
+        >
+          {swapSource ? (
+            <span>
+              Swapping{" "}
+              <strong className="font-semibold text-accent">{swapSource.label}</strong>. Tap any
+              other player on the pitch or Bench card to complete swap.
+            </span>
+          ) : (
+            <span>
+              Tap-to-Swap ON: tap a starter on the pitch (or a substitute on the Bench card) to
+              select the first player.
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Save / Reset Lineup Bar after Interactive Swaps */}
+      {hasLineupChanges && (
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-muted/70 px-3.5 py-2.5">
+          <span className="text-xs font-medium text-ink">Lineup modified on board</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={savingLineup}
+              onClick={onResetLineup}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-line bg-surface px-3.5 text-xs font-medium text-ink hover:bg-muted"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Reset</span>
+            </button>
+            <button
+              type="button"
+              disabled={savingLineup}
+              onClick={onSaveLineup}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-accent px-4 text-xs font-semibold text-accent-contrast hover:bg-accent-hover disabled:opacity-50"
+            >
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{savingLineup ? "Saving..." : "Save Lineup"}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Minimalist Opta-Style SVG Pitch */}
       <div
@@ -154,28 +253,38 @@ export default function TacticalPitch({
 
         <div className="relative h-full w-full">
           {nodes.map((node) => {
-            const { player } = node;
+            const { player, index } = node;
             const playerInst = instructionsByPlayer.get(player.player_name.toLowerCase()) || [];
             const isSelected = selectedPlayer?.player_name === player.player_name;
+            const isSwapOrigin =
+              swapSource?.group === "xi" && swapSource?.index === index;
 
             return (
               <button
                 key={node.key}
                 type="button"
-                onClick={() => onSelectPlayer?.(player.player_name)}
-                aria-pressed={isSelected}
+                onClick={() => {
+                  if (swapMode && onPitchNodeTap) {
+                    onPitchNodeTap(index, player);
+                  } else {
+                    onSelectPlayer?.(player.player_name);
+                  }
+                }}
+                aria-pressed={swapMode ? isSwapOrigin : isSelected}
                 aria-label={`${player.position_slot} ${player.player_name}, OVR ${player.overall_rating}, ${player.playstyle}`}
                 style={{ left: `${node.x}%`, top: `${node.y}%` }}
-                className={`group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1 focus-visible:rounded-xl ${
-                  isSelected ? "z-20" : "z-10"
+                className={`group absolute flex min-h-[48px] min-w-[48px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-1 focus-visible:rounded-xl ${
+                  isSwapOrigin || isSelected ? "z-20" : "z-10"
                 }`}
               >
                 <span className="relative flex items-center justify-center">
                   <span
                     className={`flex h-9 w-9 items-center justify-center rounded-full font-mono text-xs font-bold tabular-nums shadow-sm transition-colors sm:h-10 sm:w-10 ${
-                      isSelected
-                        ? "bg-accent text-accent-contrast ring-2 ring-white"
-                        : "bg-white text-[#0F172A] group-hover:bg-slate-100 dark:bg-[#121215] dark:text-[#F8FAFC] dark:ring-1 dark:ring-white/35 dark:group-hover:bg-[#18181B]"
+                      isSwapOrigin
+                        ? "bg-amber-400 text-black ring-2 ring-white"
+                        : isSelected
+                          ? "bg-accent text-accent-contrast ring-2 ring-white"
+                          : "bg-white text-[#0F172A] group-hover:bg-slate-100 dark:bg-[#121215] dark:text-[#F8FAFC] dark:ring-1 dark:ring-white/35 dark:group-hover:bg-[#18181B]"
                     }`}
                   >
                     {player.overall_rating}
@@ -196,13 +305,19 @@ export default function TacticalPitch({
                 </span>
 
                 <span
-                  className={`max-w-[84px] truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-tight tracking-tight ${
-                    isSelected
-                      ? "bg-[#09090B] text-white ring-1 ring-white/40"
-                      : "bg-[#09090B]/80 text-white"
+                  className={`max-w-[86px] truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-tight tracking-tight ${
+                    isSwapOrigin
+                      ? "bg-amber-400 font-semibold text-black"
+                      : isSelected
+                        ? "bg-[#09090B] text-white ring-1 ring-white/40"
+                        : "bg-[#09090B]/80 text-white"
                   }`}
                 >
-                  <span className="mr-1 font-mono text-[9px] text-emerald-300">
+                  <span
+                    className={`mr-1 font-mono text-[9px] ${
+                      isSwapOrigin ? "text-black" : "text-emerald-300"
+                    }`}
+                  >
                     {player.position_slot}
                   </span>
                   {getShortPlayerName(player.player_name)}
@@ -213,9 +328,59 @@ export default function TacticalPitch({
         </div>
       </div>
 
+      {/* Real-Time Line Synergy Check */}
+      <div className="mt-4 space-y-2 border-t border-line pt-4">
+        <div className="flex items-center justify-between">
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+            Line Playstyle Synergy
+          </h4>
+          <span className="text-[11px] text-ink-muted">Updates on swap</span>
+        </div>
+        <div className="grid grid-cols-1 gap-2">
+          {synergyLines.map((item) => {
+            const isOptimal = item.status === "optimal";
+            const isCaution = item.status === "caution";
+            return (
+              <div
+                key={item.line}
+                className="flex items-start gap-2.5 rounded-xl border border-line bg-muted/50 px-3 py-2.5 text-xs"
+              >
+                {isOptimal ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+                ) : isCaution ? (
+                  <AlertTriangle
+                    className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Shield className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-ink">{item.line}</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        isOptimal
+                          ? "bg-accent-soft text-accent"
+                          : isCaution
+                            ? "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300"
+                            : "bg-surface text-ink-muted"
+                      }`}
+                    >
+                      {item.label}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 leading-relaxed text-ink-muted">{item.detail}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Selected Player Tactical Inspector */}
       {selectedPlayer && (
-        <div className="mt-5 border-t border-line pt-4">
+        <div className="mt-4 border-t border-line pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-xs font-semibold text-accent">
@@ -229,7 +394,7 @@ export default function TacticalPitch({
             <span className="text-xs font-medium text-accent">{selectedPlayer.playstyle}</span>
           </div>
 
-          <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+          <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
             {selectedPlayer.tactical_role_reason}
           </p>
 
@@ -252,21 +417,6 @@ export default function TacticalPitch({
               })}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Subtle Instruction Legend */}
-      {individualInstructions.length > 0 && (
-        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line pt-3 text-[11px] text-ink-muted">
-          <span className="font-medium text-ink">Instructions:</span>
-          {Object.entries(INSTRUCTION_META).map(([label, meta]) => (
-            <span key={label} className="inline-flex items-center gap-1">
-              <span className={`rounded px-1 font-mono text-[9px] font-bold ${meta.pill}`}>
-                {meta.code}
-              </span>
-              <span>{label}</span>
-            </span>
-          ))}
         </div>
       )}
     </section>

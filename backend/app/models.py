@@ -21,6 +21,7 @@ class Player(Base):
     primary_position: Mapped[str] = mapped_column(String(8), nullable=False, index=True)
     playstyle: Mapped[str] = mapped_column(String(80), nullable=False)
     key_strengths: Mapped[str] = mapped_column(Text, nullable=False)
+    image_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     skills_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]", nullable=False)
     is_supersub: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

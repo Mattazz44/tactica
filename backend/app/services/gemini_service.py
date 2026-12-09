@@ -1,14 +1,18 @@
 import io
 import json
+import logging
 import re
+import time
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from google import genai
 from google.genai import types
+import httpx
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
 
-from app.config import settings
+from app.config import DEFAULT_GEMINI_FALLBACK_MODELS, settings
 from app.models import Player
 from app.schemas import (
     ExtractedPlayer,
@@ -22,7 +26,12 @@ from app.schemas import (
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 MAX_DIMENSION = 2560
 MIN_UPSCALE_DIMENSION = 900
-FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+GEMINI_MODEL_FALLBACK_CHAIN: tuple[str, ...] = DEFAULT_GEMINI_FALLBACK_MODELS
+MAX_RETRIES_PER_MODEL = 2
+RETRY_BASE_DELAY_SECONDS = 1.0
+
+logger = logging.getLogger(__name__)
 
 
 class GeminiConfigurationError(RuntimeError):
@@ -121,39 +130,134 @@ def _sanitize_text(text: str) -> str:
     return text.replace("\u2014", ", ").replace("\u2013", "-").strip()
 
 
+def _is_retryable_overload_error(exc: Exception) -> bool:
+    """Detect HTTP 503 (UNAVAILABLE) and HTTP 429 (RESOURCE_EXHAUSTED) or transient transport spikes."""
+    if isinstance(exc, (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError)):
+        return True
+
+    code = getattr(exc, "code", None)
+    if code in (429, 503):
+        return True
+
+    status_text = str(getattr(exc, "status", "") or "").upper()
+    if status_text in ("UNAVAILABLE", "RESOURCE_EXHAUSTED"):
+        return True
+
+    msg = str(exc).upper()
+    retry_tokens = (
+        "503",
+        "UNAVAILABLE",
+        "429",
+        "RESOURCE_EXHAUSTED",
+        "HIGH DEMAND",
+        "OVERLOADED",
+        "TOO MANY REQUESTS",
+    )
+    return any(token in msg for token in retry_tokens)
+
+
+def _is_fatal_auth_error(exc: Exception) -> bool:
+    """Detect invalid API key errors where trying fallback models would also fail."""
+    code = getattr(exc, "code", None)
+    status_text = str(getattr(exc, "status", "") or "").upper()
+    msg = str(exc).upper()
+    return code == 401 or status_text == "UNAUTHENTICATED" or "API_KEY_INVALID" in msg
+
+
+def generate_content_with_fallback(
+    client: genai.Client,
+    contents: list[object],
+    schema_cls: type,
+    temperature: float = 0.15,
+    models: Sequence[str] | None = None,
+    max_retries: int = MAX_RETRIES_PER_MODEL,
+    base_delay: float = RETRY_BASE_DELAY_SECONDS,
+):
+    """
+    Call client.models.generate_content with strict JSON schema output, automatic
+    exponential backoff retry (1s, 2s) on 503/429 errors, and full model fallback chain.
+    """
+    model_chain = list(models or GEMINI_MODEL_FALLBACK_CHAIN)
+    if not model_chain:
+        raise GeminiAnalysisError("No Gemini models configured in fallback chain.")
+
+    errors_by_model: dict[str, str] = {}
+
+    for model_idx, model_name in enumerate(model_chain):
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=schema_cls,
+            temperature=temperature,
+        )
+
+        for attempt in range(max_retries + 1):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+                parsed = _parse_structured_response(response, schema_cls)
+                if model_idx > 0 or attempt > 0:
+                    logger.info(
+                        "Gemini request succeeded using model '%s' on attempt %d.",
+                        model_name,
+                        attempt + 1,
+                    )
+                return parsed
+            except Exception as exc:
+                if _is_fatal_auth_error(exc):
+                    raise GeminiAnalysisError(
+                        f"Gemini API authentication failed: {exc}"
+                    ) from exc
+
+                errors_by_model[model_name] = str(exc)
+
+                if _is_retryable_overload_error(exc):
+                    if attempt < max_retries:
+                        delay = base_delay * (2 ** attempt)
+                        logger.warning(
+                            "Gemini model '%s' busy (503/429) on attempt %d/%d. Retrying in %.1fs...",
+                            model_name,
+                            attempt + 1,
+                            max_retries + 1,
+                            delay,
+                        )
+                        time.sleep(delay)
+                        continue
+
+                    logger.warning(
+                        "Gemini model '%s' still unavailable after %d retries. Falling back to next model...",
+                        model_name,
+                        max_retries,
+                    )
+                    break
+
+                logger.warning(
+                    "Gemini model '%s' failed (%s). Falling back to next model in chain...",
+                    model_name,
+                    exc,
+                )
+                break
+
+    summary = " | ".join(f"{m}: {err}" for m, err in errors_by_model.items())
+    raise GeminiAnalysisError(
+        f"All Gemini models in fallback chain ({', '.join(model_chain)}) failed to respond. Details: {summary}"
+    )
+
+
 def _generate_structured(
     client: genai.Client,
     contents: list[object],
     schema_cls: type,
     temperature: float = 0.15,
 ):
-    primary_model = settings.gemini_model
-    config = types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=schema_cls,
+    return generate_content_with_fallback(
+        client=client,
+        contents=contents,
+        schema_cls=schema_cls,
         temperature=temperature,
     )
-    try:
-        response = client.models.generate_content(
-            model=primary_model,
-            contents=contents,
-            config=config,
-        )
-    except Exception as exc:
-        err_text = str(exc)
-        if "404" in err_text and primary_model != FALLBACK_GEMINI_MODEL:
-            try:
-                response = client.models.generate_content(
-                    model=FALLBACK_GEMINI_MODEL,
-                    contents=contents,
-                    config=config,
-                )
-            except Exception as fallback_exc:
-                raise GeminiAnalysisError(f"Gemini Vision request failed: {fallback_exc}") from fallback_exc
-        else:
-            raise GeminiAnalysisError(f"Gemini Vision request failed: {exc}") from exc
-
-    return _parse_structured_response(response, schema_cls)
 
 
 def normalize_skills_and_supersub(skills: list[str] | None, is_supersub: bool) -> tuple[list[str], bool]:
@@ -573,10 +677,15 @@ def _parse_structured_response(response: object, schema_cls: type):
         return schema_cls.model_validate(parsed)
 
     raw_text = getattr(response, "text", None)
-    if not raw_text:
+    if not raw_text or not str(raw_text).strip():
         raise GeminiAnalysisError("Gemini returned an empty response.")
 
+    cleaned_json = str(raw_text).strip()
+    if cleaned_json.startswith("```"):
+        cleaned_json = re.sub(r"^```(?:json)?\s*", "", cleaned_json, flags=re.IGNORECASE)
+        cleaned_json = re.sub(r"\s*```$", "", cleaned_json)
+
     try:
-        return schema_cls.model_validate_json(raw_text)
+        return schema_cls.model_validate_json(cleaned_json)
     except Exception as exc:
         raise GeminiAnalysisError(f"Failed to parse structured JSON output from Gemini: {exc}") from exc

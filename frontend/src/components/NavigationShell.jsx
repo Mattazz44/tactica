@@ -31,7 +31,7 @@ function ThemeSegmentedControl({ theme, onSetTheme }) {
         type="button"
         aria-pressed={!isDark}
         onClick={() => onSetTheme("light")}
-        className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${
+        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${
           !isDark
             ? "bg-surface text-ink shadow-card"
             : "text-ink-muted hover:text-ink"
@@ -44,7 +44,7 @@ function ThemeSegmentedControl({ theme, onSetTheme }) {
         type="button"
         aria-pressed={isDark}
         onClick={() => onSetTheme("dark")}
-        className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${
+        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${
           isDark
             ? "bg-surface text-ink shadow-card"
             : "text-ink-muted hover:text-ink"
@@ -154,7 +154,7 @@ export default function NavigationShell({
             aria-expanded={!sidebarCollapsed}
             aria-label={sidebarCollapsed ? "Expand sidebar navigation" : "Collapse sidebar navigation"}
             onClick={() => setSidebarCollapsed((prev) => !prev)}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-muted hover:text-ink"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-muted hover:text-ink"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
@@ -182,7 +182,7 @@ export default function NavigationShell({
                 aria-label={sidebarCollapsed ? item.label : undefined}
                 title={sidebarCollapsed ? item.label : undefined}
                 onClick={() => onSelectTab(item.id)}
-                className={`relative flex min-h-[40px] w-full items-center rounded-xl px-3 py-2 text-[13px] transition-colors ${
+                className={`relative flex min-h-[44px] w-full items-center rounded-xl px-3 py-2 text-[13px] transition-colors ${
                   sidebarCollapsed ? "justify-center" : "justify-between gap-3"
                 } ${
                   isActive
@@ -247,7 +247,7 @@ export default function NavigationShell({
                       type="button"
                       onClick={() => copyUrl(primaryLanUrl)}
                       aria-label="Copy local Wi-Fi URL"
-                      className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-ink-muted transition-colors hover:bg-surface hover:text-ink"
+                      className="-my-1.5 -mr-1.5 inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-medium text-ink-muted transition-colors hover:bg-surface hover:text-ink"
                     >
                       {copiedUrl === primaryLanUrl ? (
                         <>
@@ -324,7 +324,7 @@ export default function NavigationShell({
                   type="button"
                   aria-current={isActive ? "page" : undefined}
                   onClick={() => onSelectTab(item.id)}
-                  className={`inline-flex min-h-[40px] items-center gap-2 whitespace-nowrap rounded-xl px-3 text-sm transition-colors ${
+                  className={`inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl px-3 text-sm transition-colors ${
                     isActive
                       ? "bg-accent-soft font-semibold text-accent"
                       : "font-medium text-ink-muted hover:bg-muted hover:text-ink"
@@ -449,7 +449,7 @@ export default function NavigationShell({
                 type="button"
                 onClick={() => setWifiModalOpen(false)}
                 aria-label="Close Wi-Fi dialog"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-muted hover:text-ink"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-muted hover:text-ink"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -466,7 +466,7 @@ export default function NavigationShell({
                     <button
                       type="button"
                       onClick={() => copyUrl(url)}
-                      className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg bg-surface px-3 text-xs font-medium text-ink shadow-card transition-colors hover:bg-muted-hover"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg bg-surface px-3.5 text-xs font-medium text-ink shadow-card transition-colors hover:bg-muted-hover"
                     >
                       {copiedUrl === url ? (
                         <>

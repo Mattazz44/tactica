@@ -1,14 +1,16 @@
-# Tactica
+# Tactica v2.0
 
-Tactica is a local-network eFootball squad manager and match tactical analyzer built with FastAPI, SQLite, Google Gemini Vision (`gemini-2.5-flash`), React (Vite), and Tailwind CSS. It runs on your PC and opens smoothly on a tablet (such as Xiaomi Pad 7), smartphone, or desktop over the same Wi-Fi network.
+Tactica is a local-network eFootball squad manager, live pre-match opponent scout, and tactical match analyzer built with FastAPI, SQLite, Pillow, Google Gemini Vision, React (Vite), and Tailwind CSS. It runs on your PC and opens smoothly as an installable PWA on a tablet (such as Xiaomi Pad 7), smartphone, or desktop over the same Wi-Fi network.
 
-## Core Features
+## Core Features (v2.0)
 
-1. **Automated Squad Management (My Squad):** Upload 1 to 10 screenshots from eFootball's My Team menu. Gemini Vision extracts each player's name, overall rating, primary position, eFootball playstyle, and one-sentence tactical strengths into SQLite using automatic upsert deduplication. Includes position filters, search, manual player upsert, and lightweight inline delete confirmation.
-2. **Match Style and Gameplay Analyzer:** Upload half-time/full-time Match Stats screenshots, opponent formation sheets, and optional in-game radar screenshots (up to 3). Tactica sends your entire SQLite squad roster as context to `gemini-2.5-flash` so every recommended Starting XI player comes strictly from your own database.
-3. **Interactive 2D Tactical Pitch:** Visualizes all 11 selected players on a proportional SVG football pitch with Vertical and Landscape views, position codes, tabular OVR badges, individual instruction markers (`DEF`, `CTR`, `ANC`, `OFF`), and a touch-friendly player inspector.
-4. **Saved Match Reports:** Persists completed analyses in SQLite so you can reopen past formations and tactical boards anytime.
-5. **Local Wi-Fi Multi-Device Access:** Backend binds to `0.0.0.0:8000`, Vite binds to `0.0.0.0:5173`, and the frontend resolves API requests dynamically using `window.location.hostname`.
+1. **Live Capture (Tablet/Phone Rear Camera & PC Screen Capture):** Capture eFootball screens directly inside **My Squad** and **Match Analyzer** using a full-screen rear-camera viewfinder (`getUserMedia`) with a TV/monitor alignment grid guide, a native device camera fallback (`capture="environment"`) for plain HTTP LAN Wi-Fi, or instant 1-frame PC game capture (`getDisplayMedia`).
+2. **High-Sharpness OCR Squad Management & Skill Tags (My Squad):** Pillow preprocesses uploaded screenshots (EXIF orientation fix, high-resolution LANCZOS scaling, contrast boost, and unsharp mask) before Gemini Vision extracts accented footballer names (`K. Mbappé`, `R. Araújo`), OVR ratings, positions, playstyles, and player skills (`Super-sub`, `Double Touch`, `Through Passing`, `Interception`). Includes 1-click **Quick Edit** and a 1-click **Super-sub** badge toggle on every player card.
+3. **Starting XI, Bench & Super-Sub Plan, and Opponent Weaknesses:** Every tactical report selects 11 starters strictly from your SQLite squad, builds a 4 to 5 player **Bench & Super-Sub Plan** (prioritizing `is_supersub = True` players with minute timing and impact rationale), and highlights 3 concrete opponent weaknesses.
+4. **Interactive 2D Tactical Pitch (Tap-to-Swap & Line Synergy):** Tap any pitch starter and another pitch node or bench player to swap positions live on the 2D board, inspect real-time **Line Playstyle Synergy** (`Defense`, `Midfield`, `Attack` such as `Build Up + Destroyer` CBs and `Anchor Man` DMF protection), and persist custom lineups to SQLite.
+5. **Quick Scout (Pre-Match Mode):** Upload 1 photo of the opponent's pre-match Game Plan during the kick-off loading screen to get an immediate counter-formation, counter Team Playstyle, opponent weak spots, and pre-match `Individual Instructions` (`Tight Marking`, `Man Marking`, `Defensive`, `Anchoring`, `Counter Target`).
+6. **Saved Reports & Analytics Dashboard:** Log match outcomes (`Win`, `Draw`, `Loss`, scoreline, and notes) on saved analyses to track real **Win Rate (%)**, **Most Effective Formation**, and **Best Team Playstyle**.
+7. **PWA & Xiaomi Pad 7 Optimization:** Ships with `manifest.json`, `192x192` and `512x512` app icons, `standalone` display mode for **Add to Home Screen**, Light/Dark dual theme, portrait and landscape responsiveness, and `>= 44x44px` touch targets.
 
 ## Project Structure
 
@@ -42,6 +44,12 @@ Tactica/
     ├── vite.config.js
     ├── tailwind.config.js
     ├── postcss.config.js
+    ├── public/
+    │   ├── manifest.json
+    │   ├── sw.js
+    │   ├── icon.svg
+    │   ├── icon-192.png
+    │   └── icon-512.png
     └── src/
         ├── main.jsx
         ├── index.css
@@ -52,6 +60,7 @@ Tactica/
         └── components/
             ├── NavigationShell.jsx
             ├── UploadDropzone.jsx
+            ├── LiveCaptureModal.jsx
             ├── SquadView.jsx
             ├── PlayerCard.jsx
             ├── MatchAnalyzerView.jsx
@@ -64,7 +73,7 @@ Tactica/
 
 - Python 3.11+ (tested on Python 3.12)
 - Node.js 20+ and npm
-- A Google AI Studio API key with access to `gemini-2.5-flash`
+- A Google AI Studio API key
 
 ## Quick Setup (Windows PowerShell)
 
@@ -80,8 +89,10 @@ Edit `.env`:
 
 ```env
 GEMINI_API_KEY=your_actual_google_ai_studio_api_key
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
+
+*(Note: Player portraits are fetched automatically from the free TheSportsDB API without requiring any extra API key. Abbreviated eFootball names such as `J. Kimmich`, `M. de Ligt`, and `T. Müller` are resolved to full names automatically before lookup.)*
 
 ### 2. Install Backend Dependencies
 
@@ -109,7 +120,7 @@ From the project root (`d:\Tactica`), run:
 .\start-all.ps1
 ```
 
-This launches the FastAPI backend on `0.0.0.0:8000` and the Vite dev server on `0.0.0.0:5173`, and prints the exact local Wi-Fi URL for your tablet or smartphone.
+This launches the FastAPI backend on `0.0.0.0:8000` (auto-migrating existing SQLite tables safely on startup) and the Vite dev server on `0.0.0.0:5173`, printing the exact local Wi-Fi URL for your tablet or smartphone.
 
 ### Option B: Start Manually
 
@@ -117,8 +128,7 @@ Terminal 1 (Backend):
 
 ```powershell
 cd backend
-.\.venv\Scripts\Activate.ps1
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 Terminal 2 (Frontend):
@@ -128,24 +138,12 @@ cd frontend
 npm run dev
 ```
 
-(`npm run dev` runs `vite --host 0.0.0.0 --port 5173`.)
-
-## Opening on Xiaomi Pad 7, Smartphone, or Another Device
+## Opening & Installing as a PWA on Xiaomi Pad 7 or Smartphone
 
 1. Connect both your host PC and your tablet/phone to the same Wi-Fi network.
-2. Find your PC's local IP address (shown inside Tactica's **Local Wi-Fi URL** sidebar panel, or run `ipconfig` and read the `IPv4 Address` under your Wireless LAN adapter, e.g. `192.168.1.15`).
-3. Open Chrome/Safari on your tablet or phone and visit:
-   `http://<YOUR_PC_IP>:5173`
-4. All frontend API calls automatically resolve to `http://<YOUR_PC_IP>:8000` using `window.location.hostname`.
-
-### Windows Firewall Note
-
-If your tablet or phone cannot reach `http://<YOUR_PC_IP>:5173` or API calls time out, allow inbound TCP ports `5173` and `8000` on your **Private** Wi-Fi profile in Windows Defender Firewall (run PowerShell as Administrator):
-
-```powershell
-New-NetFirewallRule -DisplayName "Tactica Frontend (5173)" -Direction Inbound -Protocol TCP -LocalPort 5173 -Action Allow -Profile Private
-New-NetFirewallRule -DisplayName "Tactica Backend (8000)" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private
-```
+2. Read the **Local Wi-Fi URL** card in Tactica's left sidebar (e.g. `http://192.168.1.15:5173`).
+3. Open Chrome or Mi Browser on your Xiaomi Pad 7 / phone and visit `http://<YOUR_PC_IP>:5173`.
+4. Open the browser menu and tap **Add to Home screen** to launch Tactica in full-screen `standalone` mode without the browser address bar.
 
 ## API Endpoints Summary
 
@@ -153,12 +151,18 @@ New-NetFirewallRule -DisplayName "Tactica Backend (8000)" -Direction Inbound -Pr
 | --- | --- | --- |
 | `GET` | `/api/health` | Health check, Gemini key status, and current squad count |
 | `GET` | `/api/network-info` | Detects host LAN IPv4 addresses for Wi-Fi access |
-| `POST` | `/api/squad/upload` | Multi-upload squad screenshots for Gemini Vision extraction and SQLite upsert |
+| `POST` | `/api/squad/upload` | Pillow-sharpened multi-upload OCR extraction (`skills`, `is_supersub`, auto TheSportsDB portrait) + SQLite upsert |
+| `POST` | `/api/squad/refresh-images` | Fetch missing player portraits (`strCutout` / `strThumb`) from TheSportsDB and save to SQLite |
 | `POST` | `/api/squad` | Manual single-player upsert into SQLite |
-| `GET` | `/api/squad` | List squad with optional `?position=` and `?search=` filters |
+| `PATCH` | `/api/squad/{id}` | Quick Edit player fields (`name`, `overall_rating`, `skills`, `is_supersub`; re-fetches portrait on name change) |
+| `GET` | `/api/squad` | List squad with optional `?position=`, `?search=`, and `?supersub_only=true` filters |
 | `DELETE` | `/api/squad/{id}` | Remove a player by ID |
-| `POST` | `/api/analyze-match` | Analyze match stats + optional gameplay screenshots against your SQLite squad |
-| `GET` | `/api/analyses` | List saved match reports |
+| `POST` | `/api/analyze-match` | Post-match analysis returning Starting XI, 4-5 Super-Subs, and 3 Opponent Weaknesses |
+| `POST` | `/api/quick-scout` | Fast 1-photo pre-match opponent Game Plan counter scout |
+| `GET` | `/api/analyses` | List saved match reports plus aggregated win-rate analytics |
+| `GET` | `/api/analytics/summary` | Standalone win-rate, best formation, and best playstyle analytics summary |
+| `PATCH` | `/api/analyses/{id}/result` | Record `Win` / `Draw` / `Loss`, scoreline, and post-match notes |
+| `PATCH` | `/api/analyses/{id}/lineup` | Persist interactive Tap-to-Swap Starting XI & Bench edits |
 | `DELETE` | `/api/analyses/{id}` | Delete a saved match report |
 
 ## Running Tests

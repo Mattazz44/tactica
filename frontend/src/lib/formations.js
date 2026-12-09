@@ -34,6 +34,21 @@ export const COMMON_PLAYSTYLES = [
   "Defensive Goalkeeper",
 ];
 
+export const COMMON_SKILLS = [
+  "Super-sub",
+  "Double Touch",
+  "Through Passing",
+  "One-touch Pass",
+  "First-time Shot",
+  "Long-Range Curled",
+  "Pinpoint Crossing",
+  "Interception",
+  "Blocker",
+  "Man Marking",
+  "Aerial Superiority",
+  "Fighting Spirit",
+];
+
 // Vertical pitch coordinates: x (left 0 -> right 100), y (attack top 0 -> GK bottom 100).
 const SLOT_COORDS = {
   GK: { x: 50, y: 91 },
@@ -68,13 +83,13 @@ const SLOT_COORDS = {
 
 const DUPLICATE_SPREADS = {
   CB: [
-    { x: 35, y: 76 },
-    { x: 65, y: 76 },
-    { x: 50, y: 78 },
+    { x: 34, y: 73 },
+    { x: 66, y: 73 },
+    { x: 50, y: 75 },
   ],
   DMF: [
-    { x: 35, y: 55 },
-    { x: 65, y: 55 },
+    { x: 35, y: 52 },
+    { x: 65, y: 52 },
   ],
   CMF: [
     { x: 32, y: 45 },
@@ -97,7 +112,7 @@ const DUPLICATE_SPREADS = {
   ],
 };
 
-function canonicalSlot(rawSlot) {
+export function canonicalSlot(rawSlot) {
   const cleaned = String(rawSlot || "CMF")
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "")
@@ -177,15 +192,16 @@ export function layoutStartingXI(startingXI, orientation = "vertical") {
 
     if (slot === "CB" && groupCount === 3) {
       const threeBack = [
-        { x: 24, y: 75 },
-        { x: 50, y: 78 },
-        { x: 76, y: 75 },
+        { x: 24, y: 73 },
+        { x: 50, y: 75 },
+        { x: 76, y: 73 },
       ];
       coord = threeBack[seenIndex] || coord;
     }
 
     return {
       key: `${player.player_name}-${index}`,
+      index,
       player,
       vx: coord.x,
       vy: coord.y,
@@ -219,4 +235,143 @@ export function getShortPlayerName(fullName) {
     return `${parts[parts.length - 2]} ${last}`;
   }
   return last;
+}
+
+export function evaluateLineSynergy(startingXI = []) {
+  const byLine = { def: [], mid: [], att: [] };
+
+  for (const p of startingXI) {
+    const slot = canonicalSlot(p.position_slot);
+    const style = String(p.playstyle || "").toLowerCase();
+    if (["LB", "LWB", "LCB", "CCB", "CB", "RCB", "RB", "RWB"].includes(slot)) {
+      byLine.def.push({ slot, style });
+    } else if (["LDMF", "DMF", "RDMF", "LMF", "LCMF", "CMF", "RCMF", "RMF"].includes(slot)) {
+      byLine.mid.push({ slot, style });
+    } else if (slot !== "GK") {
+      byLine.att.push({ slot, style });
+    }
+  }
+
+  // 1. Defensive Line Synergy
+  const cbs = byLine.def.filter((d) => d.slot.includes("CB"));
+  const hasBuildUpCb = cbs.some((d) => d.style.includes("build up"));
+  const aggressiveCbCount = cbs.filter(
+    (d) => d.style.includes("destroyer") || d.style.includes("extra frontman")
+  ).length;
+  const hasDefFullback = byLine.def.some((d) => d.style.includes("defensive full-back"));
+
+  let defResult;
+  if (hasBuildUpCb && aggressiveCbCount >= 1) {
+    defResult = {
+      line: "Defense",
+      status: "optimal",
+      label: "Optimal CB Pair",
+      detail: "Build Up + Destroyer combines calm cover with aggressive ball-winning.",
+    };
+  } else if (aggressiveCbCount >= 2 && !hasBuildUpCb) {
+    defResult = {
+      line: "Defense",
+      status: "caution",
+      label: "High Step-Out Risk",
+      detail: "Multiple aggressive CBs without a Build Up partner can expose through-ball channels.",
+    };
+  } else if (hasBuildUpCb || hasDefFullback) {
+    defResult = {
+      line: "Defense",
+      status: "balanced",
+      label: "Compact Shape",
+      detail: "Disciplined defensive line spacing with reliable first-phase distribution.",
+    };
+  } else {
+    defResult = {
+      line: "Defense",
+      status: "balanced",
+      label: "Standard Line",
+      detail: "Monitor full-back pushes so center-backs are not isolated wide.",
+    };
+  }
+
+  // 2. Midfield Shield Synergy
+  const hasAnchorMan = byLine.mid.some((m) => m.style.includes("anchor man"));
+  const hasOrchestrator = byLine.mid.some((m) => m.style.includes("orchestrator"));
+  const hasB2BOrDestroyer = byLine.mid.some(
+    (m) => m.style.includes("box-to-box") || m.style.includes("destroyer")
+  );
+
+  let midResult;
+  if (hasAnchorMan && (hasB2BOrDestroyer || hasOrchestrator)) {
+    midResult = {
+      line: "Midfield",
+      status: "optimal",
+      label: "Counter Protection",
+      detail: "Anchor Man locks Zone 14 while midfield partners progress the ball.",
+    };
+  } else if (hasAnchorMan) {
+    midResult = {
+      line: "Midfield",
+      status: "optimal",
+      label: "Anchor Man Shield",
+      detail: "Dedicated holding pivot protects against central counter-attacks.",
+    };
+  } else if (hasOrchestrator && hasB2BOrDestroyer) {
+    midResult = {
+      line: "Midfield",
+      status: "balanced",
+      label: "Balanced Pivot",
+      detail: "Orchestrator tempo paired with Box-to-Box/Destroyer ball recovery.",
+    };
+  } else if (hasB2BOrDestroyer) {
+    midResult = {
+      line: "Midfield",
+      status: "balanced",
+      label: "Mobile Engine",
+      detail: "High work-rate midfield; consider Anchoring/Defensive on one pivot.",
+    };
+  } else {
+    midResult = {
+      line: "Midfield",
+      status: "caution",
+      label: "Open Central Pivot",
+      detail: "No Anchor Man or ball-winner in midfield; guard central turnovers carefully.",
+    };
+  }
+
+  // 3. Attacking Line Synergy
+  const allForwardPool = [...byLine.att, ...byLine.mid];
+  const hasDepthRunner = byLine.att.some(
+    (a) => a.style.includes("goal poacher") || a.style.includes("fox in the box")
+  );
+  const hasCreatorOrWingRunner = allForwardPool.some(
+    (a) =>
+      a.style.includes("hole player") ||
+      a.style.includes("prolific winger") ||
+      a.style.includes("roaming flank") ||
+      a.style.includes("creative playmaker")
+  );
+
+  let attResult;
+  if (hasDepthRunner && hasCreatorOrWingRunner) {
+    attResult = {
+      line: "Attack",
+      status: "optimal",
+      label: "Depth + Link Synergy",
+      detail: "Box striker runs behind while wide/AMF playstyles attack half-spaces.",
+    };
+  } else if (hasDepthRunner || hasCreatorOrWingRunner) {
+    attResult = {
+      line: "Attack",
+      status: "balanced",
+      label: "Direct Penetration",
+      detail: "Clear vertical threat on transitions into the final third.",
+    };
+  } else {
+    attResult = {
+      line: "Attack",
+      status: "caution",
+      label: "Ball-to-Feet Heavy",
+      detail: "Limited automatic runs behind; trigger manual pass-and-run combinations.",
+    };
+  }
+
+  return [defResult, midResult, attResult];
 }

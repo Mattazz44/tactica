@@ -1,85 +1,61 @@
-# Product Requirements Document: Tactica
+# Product Requirements Document: Tactica v2.0
 
 ## 1. Product Summary
 
-Tactica is a local-network web application that helps eFootball players organize their personal squad roster and diagnose match performance from screenshots. The app runs on a host computer over local Wi-Fi and opens directly in browsers on tablets (such as Xiaomi Pad 7), smartphones, and desktops.
+Tactica v2.0 is a local-network Progressive Web App (PWA) that helps eFootball players build their personal squad database via high-sharpness screenshot OCR, scout opponent formations live before kick-off, diagnose post-match performance, manage second-half Super-Sub rotations, and track formation win rates over time. It runs on a host PC over local Wi-Fi and opens smoothly on tablets (such as Xiaomi Pad 7), smartphones, and desktops.
 
-Instead of suggesting generic meta players the user does not own, Tactica stores the user's real eFootball squad in a local SQLite database and passes that roster to Google Gemini Vision (`gemini-2.5-flash`) with strict Pydantic Structured Outputs. Every recommended Starting XI and individual instruction is grounded in the user's own squad.
+Every recommended Starting XI and Bench Super-Sub plan is strictly grounded in the user's own SQLite squad roster via Google Gemini Vision Structured Outputs.
 
 ## 2. Target Devices and Usage Context
 
-- **Mobile (< 768px):** Used beside a console or during short breaks between matches. Requires single-column reflow, thumb-reachable bottom navigation, horizontal scrollable position filters, and touch targets of at least 44x44px.
-- **Tablet Portrait and Landscape (768px to 1024px, e.g. Xiaomi Pad 7):** Primary second-screen tactical companion. Uses a compact top navigation bar and a 2-column split view so the user reads tactical diagnosis and instructions while keeping the 2D tactical pitch visible without heavy scrolling.
-- **Desktop (> 1024px):** Fixed collapsible left navigation sidebar paired with a spacious multi-column workspace and full LAN URL copy helper.
+- **Mobile (< 768px):** Single-column layout, thumb-reachable bottom navigation bar, horizontal scrollable position filters, native rear-camera capture support over Wi-Fi, and touch targets of at least `44x44px`.
+- **Tablet Portrait and Landscape (768px to 1024px, e.g. Xiaomi Pad 7):** Second-screen live tactical companion beside a TV, monitor, or handheld screen. Supports `standalone` PWA Home Screen mode, 2-column Bento split views, Tap-to-Swap on the 2D pitch, and full-screen rear-camera viewfinder alignment guides.
+- **Desktop (> 1024px):** Persistent left sidebar with Local Wi-Fi URL widget, Light/Dark theme switch, 1-frame PC game window screen capture (`getDisplayMedia`), and wide analytical workspace.
 
-## 3. Design Direction and UI Constraints
+## 3. Design System (Dual-Theme Clean Sports Analytics)
 
-- **Design Read:** Local-network tactical workspace for eFootball players in a restrained dark analysis-room interface (dial ENERGY 1 / RHYTHM 2 / MOTION 1).
-- **Color System:**
-  - Base canvas: `#09090B`
-  - Elevated surface cards: `#18181B` with 1px structural hairline border `#27272A`
-  - Interactive control border: `#71717A` (meets 3:1 WCAG non-text contrast against `#18181B`)
-  - Primary text: `#F8FAFC` (19.02:1 on canvas, 16.93:1 on card)
-  - Secondary text: `#94A3B8` (7.76:1 on canvas, 6.91:1 on card)
-  - Tactical pitch turf: `#0E221B` with `#366251` field lines
-  - Single deliberate accent: muted pitch emerald `#10B981` (primary button fill with `#09090B` text at 7.84:1) and `#34D399` (active indicator, focus ring at 9.22:1, tactical highlights)
-- **Typography:** `Plus Jakarta Sans` for prose and UI labels; `JetBrains Mono` with tabular numerals strictly for overall ratings, formations, position codes, and numeric counts.
-- **Visual Restraint:** No neon glows, no background mesh gradients, no heavy drop-shadows, no marketing hero section, no fabricated statistics, and consistent 8px to 12px border radius.
+- **Aesthetic Direction:** Restrained, functional sports analytics workspace inspired by Linear, Stripe, and Opta Sports Analytics. No decorative hero banners, no neon glows, no mesh gradients, and zero fabricated numbers.
+- **Light Mode (Default):**
+  - Canvas: `#F8FAFC`
+  - Surface Cards & Sidebar: `#FFFFFF` with `1px solid #E2E8F0` hairline border
+  - Primary Text: `#0F172A` | Secondary Text: `#64748B`
+  - Primary Accent: `#15803D` (`#FFFFFF` button text, WCAG AA 5.02:1)
+- **Dark Mode:**
+  - Canvas: `#09090B`
+  - Surface Cards & Sidebar: `#121215` with `1px solid #27272A` border
+  - Primary Text: `#F8FAFC` | Secondary Text: `#A1A1AA`
+  - Primary Accent: `#10B981` (`#09090B` button text, WCAG AA 7.84:1)
+- **Typography:** `Inter` for UI copy and tactical analysis; `JetBrains Mono` with `tabular-nums` strictly for OVR ratings, formations, scorelines, and win-rate percentages.
 
-## 4. Functional Requirements
+## 4. Functional Requirements (v2.0)
 
-### 4.1 Automated Squad Management ("My Squad")
+### 4.1 Live Capture Modal (`My Squad` & `Match Analyzer`)
+- **Tablet/Phone Camera Viewfinder:** Uses `navigator.mediaDevices.getUserMedia` (`facingMode: "environment"`) with a full-screen viewfinder, 3x3 + corner-bracket TV/monitor alignment overlay, camera flip button, and large shutter button.
+- **LAN Wi-Fi Camera Fallback:** Includes `<input type="file" accept="image/*" capture="environment">` so tablets and phones accessing Tactica over plain HTTP LAN IP (`http://192.168.x.x:5173`) can always capture directly from the rear camera.
+- **Desktop Screen Capture:** Uses `navigator.mediaDevices.getDisplayMedia({ video: true })` to grab a crisp single frame from an active PC eFootball window and queue it directly for upload.
 
-- **Multi-Screenshot Upload (`POST /api/squad/upload`):** Accepts 1 to 10 eFootball "My Team" screenshots per batch.
-- **Structured Vision Extraction:** Uses `google-genai` SDK with `gemini-2.5-flash` and a strict Pydantic schema extracting:
-  - `name` (`str`)
-  - `overall_rating` (`int`, 40 to 120)
-  - `primary_position` (`Literal["CF", "LWF", "RWF", "AMF", "CMF", "DMF", "LB", "RB", "CB", "GK"]`)
-  - `playstyle` (`str`)
-  - `key_strengths` (`str`, one-sentence tactical summary)
-- **Upsert Persistence:** Deduplicates by accent-folded normalized name in SQLite so re-uploading updated player cards updates ratings and playstyles in place.
-- **Manual Upsert (`POST /api/squad`):** Lets users add or correct an individual player directly from a keyboard-accessible modal dialog.
-- **Read and Filter (`GET /api/squad`):** Supports filtering by `?position=` and `?search=`, returning per-position counts and players ordered by rating descending.
-- **Delete (`DELETE /api/squad/{id}`):** Removes a player with lightweight inline confirmation on the card.
+### 4.2 High-Sharpness OCR & Player Skills (`My Squad`)
+- **Pillow Image Preprocessing (`POST /api/squad/upload`):** Applies EXIF transpose, LANCZOS high-resolution preservation (up to `2560px`, upscaling small crops), subtle contrast enhancement, and `UnsharpMask` sharpening prior to Gemini Vision inference.
+- **Letter-by-Letter Accented Name & Skill Extraction:** Extracts exact footballer spellings including diacritics (`é, ü, ñ, ć`, initials `K. Mbappé`), `skills` (`JSON` list in SQLite, e.g. `["Super-sub", "Double Touch", "Through Passing", "Interception"]`), and `is_supersub` (`Boolean`).
+- **Quick Edit & 1-Click Super-Sub Toggle (`PATCH /api/squad/{id}`):** Inline card editing lets users fix OCR typos, ratings, positions, playstyles, or skills in one click, plus toggle a player's `Super-sub` badge directly on the card.
 
-### 4.2 Match Style and Gameplay Analyzer ("Match Analyzer")
+### 4.3 Starting XI, Super-Subs & Opponent Weaknesses (`Match Analyzer`)
+- **`starting_xi` (11 players):** Chosen strictly from the user's SQLite squad using position fit and playstyle synergy.
+- **`super_subs` (4 to 5 bench players):** Chosen strictly from remaining squad players without overlap, prioritizing `is_supersub = True` cards, complete with `position_slot`, `sub_timing`, and `impact_reason`.
+- **`opponent_weaknesses` (3 points):** Actionable tactical vulnerabilities identified from the uploaded opponent formation or match stats.
 
-- **Multipart Analysis Endpoint (`POST /api/analyze-match`):**
-  - `match_stats_images` (required, 1 to 5 images): half-time/full-time Match Stats screens and/or opponent formation sheets.
-  - `gameplay_images` (optional, up to 3 images): key in-game build-up or conceded-goal frames for reading positioning and the mini-map radar.
-  - `notes` (optional text): scoreline or recurring match notes.
-- **Roster Readiness Guard:** Requires at least 11 players in SQLite before running analysis, returning a clear HTTP 400 guidance message otherwise.
-- **Personal Squad Context and Grounding:** Loads the entire SQLite squad and passes it to `gemini-2.5-flash`. Post-processing verifies that all 11 selected players in `starting_xi` map strictly to real players in the user's SQLite database.
+### 4.4 Pre-Match Quick Scout Mode (`POST /api/quick-scout`)
+- Dedicated **Quick Scout (Pre-Match)** tab in Match Analyzer accepting 1 opponent Game Plan photo during the pre-match screen and rapidly returning a counter-formation, counter Team Playstyle, opponent weaknesses, Starting XI + Super-Subs, and pre-match `Individual Instructions` (`Tight Marking`, `Man Marking`, `Defensive`, `Anchoring`, `Counter Target`, `Offensive`).
 
-### 4.3 Structured Tactical Output and 2D Pitch Visualization
+### 4.5 Interactive 2D Tactical Pitch (`Tap-to-Swap` & `Line Synergy`)
+- **Tap-to-Swap (`PATCH /api/analyses/{id}/lineup`):** Users tap a starter on the 2D SVG pitch and tap another pitch starter or bench Super-Sub to swap positions live and save the adjusted lineup.
+- **Line Playstyle Synergy Indicators:** Real-time synergy evaluation across `Defense`, `Midfield`, and `Attack` (e.g. `Build Up + Destroyer` optimal CB pairing, `Anchor Man` counter-attack shield, balanced wing + finisher front line).
 
-Every completed analysis conforms to a strict Pydantic JSON schema and persists to SQLite (`match_reports`):
-
-- `match_diagnosis`: Objective breakdown of the user's play style and primary reasons for conceding or stalling.
-- `recommended_team_playstyle`: Object containing `playstyle` (`Long Ball Counter`, `Quick Counter`, `Possession Game`, `Out Wide`, or `Long Ball`) and `tactical_reason`.
-- `recommended_formation`: Formation string (e.g., `4-2-1-3`, `4-3-3`, `4-2-2-2`, `3-2-3-2`).
-- `starting_xi`: Array of exactly 11 objects (`position_slot`, `player_name`, `overall_rating`, `playstyle`, `tactical_role_reason`) selected strictly from the user's database using eFootball playstyle synergy (such as pairing `Build Up` + `Destroyer` center-backs and an `Anchor Man` DMF).
-- `individual_instructions`: Array of targeted player instructions (`instruction_type`: `Defensive`, `Counter Target`, `Anchoring`, or `Offensive`, `player_name`, `reason`).
-- `actionable_tips`: Array of 3 concrete gameplay adjustments for the next match.
-
-**Frontend 2D Tactical Pitch:**
-- Proportional SVG pitch supporting Vertical mode (default on mobile and tablet split-view) and Landscape mode (toggleable on tablet and desktop).
-- Maps all 11 players onto collision-free formation coordinates with position slot, OVR rating, short name, and instruction badge tags (`DEF`, `CTR`, `ANC`, `OFF`).
-- Tapping or clicking any player node opens an inline tactical inspector below the pitch showing their role rationale and assigned individual instructions without relying on hover-only tooltips.
-
-### 4.4 Saved Reports History
-
-- `GET /api/analyses` and `DELETE /api/analyses/{id}` persist and manage previous tactical reports in SQLite so users can reload any past formation onto the 2D pitch.
-
-### 4.5 Local Wi-Fi Network Access
-
-- Backend listens on `0.0.0.0:8000` with permissive local-development CORS (`*`).
-- Vite frontend listens on `0.0.0.0:5173`.
-- Frontend resolves API host dynamically via `window.location.hostname` so tablets and phones on LAN communicate with the host PC without `localhost` failures.
-- `GET /api/network-info` detects host LAN IPv4 addresses and surfaces a one-click Copy URL dialog inside the UI.
+### 4.6 Saved Reports & Analytics Dashboard
+- **Non-Destructive SQLite Auto-Migration:** `init_db()` inspects `PRAGMA table_info` on startup and safely adds v2.0 columns (`skills_json`, `is_supersub`, `analysis_mode`, `match_result`, `score_for`, `score_against`, `result_notes`) without losing existing user data.
+- **Outcome Logging & Metrics (`PATCH /api/analyses/{id}/result`, `GET /api/analytics/summary`):** Displays **Win Rate (%)**, **Most Effective Formation**, and **Best Team Playstyle** above the report history list, allowing users to log `Win`/`Draw`/`Loss` + scorelines, reopen past tactical boards, or delete old reports.
 
 ## 5. Non-Functional Requirements
 
-- **Accessibility (WCAG AA):** Verified contrast ratios >= 4.5:1 for all text and >= 3:1 for non-text interactive boundaries; full keyboard navigation (Tab, Enter, Space, Escape); visible `:focus-visible` outlines; `prefers-reduced-motion` support.
-- **Resilience:** Explicit empty, loading, and error states on every data view, naming cause and recovery action.
-- **Data Honesty:** Zero hardcoded placeholder statistics or fake match outputs.
+- **Accessibility (WCAG AA):** Contrast >= 4.5:1 for normal text and >= 3:1 for large text and UI controls across both Light and Dark themes; full keyboard navigation (`Tab`, `Enter`, `Escape`); visible `:focus-visible` rings; `>= 44x44px` touch targets.
+- **PWA Standalone Support:** Valid `manifest.json`, icons (`192x192`, `512x512`, `SVG`), and service worker for clean installation on Xiaomi Pad 7 and mobile browsers.

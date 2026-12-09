@@ -122,7 +122,7 @@ export default function UploadDropzone({
               type="button"
               disabled={disabled || files.length >= maxFiles}
               onClick={() => inputRef.current?.click()}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink shadow-card transition-colors hover:bg-muted disabled:opacity-50 ${
+              className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink shadow-card transition-colors hover:bg-muted disabled:opacity-50 ${
                 compact ? "flex-1" : "w-full sm:w-auto"
               }`}
             >
@@ -135,7 +135,7 @@ export default function UploadDropzone({
                 type="button"
                 disabled={disabled}
                 onClick={() => onFilesChange([])}
-                className="inline-flex min-h-[42px] items-center rounded-xl px-3 text-xs font-medium text-ink-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl px-3 text-xs font-medium text-ink-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
               >
                 Clear
               </button>
@@ -166,7 +166,7 @@ export default function UploadDropzone({
                     disabled={disabled}
                     onClick={() => removeFile(idx)}
                     aria-label={`Remove ${item.file.name}`}
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-muted hover:text-ink"
+                    className="-my-1 -mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-muted hover:text-ink"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>

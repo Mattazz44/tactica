@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -10,6 +12,7 @@ from app.schemas import (
     PlayerQuickUpdateRequest,
     PlayerUpsertRequest,
     SquadListResponse,
+    SquadRefreshImagesResponse,
     SquadUploadResponse,
     VALID_POSITIONS,
 )
@@ -23,6 +26,7 @@ from app.services.gemini_service import (
     normalize_skills_and_supersub,
     validate_and_prepare_image,
 )
+from app.services.image_search_service import fetch_player_image, prime_full_name_cache
 
 router = APIRouter(prefix="/api/squad", tags=["squad"])
 
@@ -36,11 +40,14 @@ def upsert_player_record(
     key_strengths: str,
     skills: list[str] | None = None,
     is_supersub: bool = False,
+    image_url: str | None = None,
     preserve_existing_supersub: bool = False,
 ) -> tuple[Player, bool]:
     norm = normalize_name(name)
     if not norm:
         raise HTTPException(status_code=400, detail="Player name must contain alphanumeric characters.")
+
+    clean_image_url = image_url.strip() if image_url and image_url.strip() else None
 
     existing = db.execute(select(Player).where(Player.normalized_name == norm)).scalar_one_or_none()
     if existing:
@@ -57,6 +64,8 @@ def upsert_player_record(
         existing.key_strengths = key_strengths.strip()
         existing.skills = norm_skills
         existing.is_supersub = final_super
+        if clean_image_url is not None:
+            existing.image_url = clean_image_url
         db.flush()
         return existing, False
 
@@ -68,12 +77,36 @@ def upsert_player_record(
         primary_position=primary_position,
         playstyle=playstyle.strip(),
         key_strengths=key_strengths.strip(),
+        image_url=clean_image_url,
         is_supersub=final_super,
     )
     player.skills = norm_skills
     db.add(player)
     db.flush()
     return player, True
+
+
+async def _populate_missing_player_images(players: list[Player]) -> int:
+    """Fetch portraits concurrently for players that do not yet have an image_url."""
+    missing = [p for p in players if not (p.image_url and p.image_url.strip())]
+    if not missing:
+        return 0
+
+    await prime_full_name_cache([p.name for p in missing])
+    semaphore = asyncio.Semaphore(3)
+
+    async def _fetch_one(record: Player) -> tuple[Player, str | None]:
+        async with semaphore:
+            url = await fetch_player_image(record.name)
+            return record, url
+
+    results = await asyncio.gather(*(_fetch_one(p) for p in missing))
+    updated = 0
+    for record, fetched_url in results:
+        if fetched_url:
+            record.image_url = fetched_url
+            updated += 1
+    return updated
 
 
 @router.post("/upload", response_model=SquadUploadResponse, status_code=status.HTTP_200_OK)
@@ -102,7 +135,7 @@ async def upload_squad_screenshots(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        extracted = extract_squad_from_images(prepared_images)
+        extracted = await asyncio.to_thread(extract_squad_from_images, prepared_images)
     except GeminiConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except NoPlayersDetectedError as exc:
@@ -132,6 +165,8 @@ async def upload_squad_screenshots(
             updated_count += 1
         saved_players.append(record)
 
+    await _populate_missing_player_images(saved_players)
+
     db.commit()
     for record in saved_players:
         db.refresh(record)
@@ -146,8 +181,32 @@ async def upload_squad_screenshots(
     )
 
 
+@router.post("/refresh-images", response_model=SquadRefreshImagesResponse, status_code=status.HTTP_200_OK)
+async def refresh_missing_player_images(
+    db: Session = Depends(get_db),
+) -> SquadRefreshImagesResponse:
+    all_players = list(
+        db.execute(select(Player).order_by(Player.overall_rating.desc(), Player.name.asc())).scalars().all()
+    )
+    missing = [p for p in all_players if not (p.image_url and p.image_url.strip())]
+    updated_count = await _populate_missing_player_images(missing)
+
+    if updated_count > 0:
+        db.commit()
+        for record in missing:
+            db.refresh(record)
+
+    return SquadRefreshImagesResponse(
+        checked_count=len(missing),
+        updated_count=updated_count,
+        failed_count=len(missing) - updated_count,
+        squad_total=len(all_players),
+        players=[PlayerOut.model_validate(p) for p in all_players],
+    )
+
+
 @router.post("", response_model=PlayerOut, status_code=status.HTTP_200_OK)
-def upsert_single_player(
+async def upsert_single_player(
     payload: PlayerUpsertRequest,
     db: Session = Depends(get_db),
 ) -> PlayerOut:
@@ -160,15 +219,21 @@ def upsert_single_player(
         key_strengths=payload.key_strengths,
         skills=payload.skills,
         is_supersub=payload.is_supersub,
+        image_url=payload.image_url,
         preserve_existing_supersub=False,
     )
+    if not (record.image_url and record.image_url.strip()):
+        fetched_url = await fetch_player_image(record.name)
+        if fetched_url:
+            record.image_url = fetched_url
+
     db.commit()
     db.refresh(record)
     return PlayerOut.model_validate(record)
 
 
 @router.patch("/{player_id}", response_model=PlayerOut)
-def quick_update_player(
+async def quick_update_player(
     player_id: int,
     payload: PlayerQuickUpdateRequest,
     db: Session = Depends(get_db),
@@ -177,6 +242,7 @@ def quick_update_player(
     if player is None:
         raise HTTPException(status_code=404, detail=f"Player with id {player_id} was not found.")
 
+    name_changed = False
     if payload.name is not None:
         clean_name = payload.name.strip()
         new_norm = normalize_name(clean_name)
@@ -190,6 +256,7 @@ def quick_update_player(
                 status_code=409,
                 detail=f"Another player named '{conflict.name}' already exists in your squad.",
             )
+        name_changed = player.name != clean_name
         player.name = clean_name
         player.normalized_name = new_norm
 
@@ -201,6 +268,13 @@ def quick_update_player(
         player.playstyle = payload.playstyle.strip()
     if payload.key_strengths is not None:
         player.key_strengths = payload.key_strengths.strip()
+
+    if payload.image_url is not None:
+        cleaned_img = payload.image_url.strip()
+        player.image_url = cleaned_img or None
+    elif name_changed:
+        fetched_url = await fetch_player_image(player.name)
+        player.image_url = fetched_url
 
     if payload.skills is not None or payload.is_supersub is not None:
         base_skills = payload.skills if payload.skills is not None else player.skills

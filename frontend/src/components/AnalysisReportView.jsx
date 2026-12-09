@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { Anchor, MoveUp, Shield, Target } from "lucide-react";
+import {
+  Anchor,
+  ArrowLeftRight,
+  Crosshair,
+  MoveUp,
+  Shield,
+  Target,
+  Zap,
+} from "lucide-react";
+import { updateMatchResult, updateReportLineup } from "../lib/api";
 import TacticalPitch from "./TacticalPitch";
 
 const INSTRUCTION_ICONS = {
@@ -7,6 +16,8 @@ const INSTRUCTION_ICONS = {
   "Counter Target": Target,
   Anchoring: Anchor,
   Offensive: MoveUp,
+  "Tight Marking": Crosshair,
+  "Man Marking": Crosshair,
 };
 
 function formatDate(iso) {
@@ -23,34 +34,177 @@ function formatDate(iso) {
   }
 }
 
-export default function AnalysisReportView({ report }) {
+export default function AnalysisReportView({ report, onReportUpdated }) {
   const [pitchOrientation, setPitchOrientation] = useState("vertical");
+  const [liveXI, setLiveXI] = useState(report?.starting_xi || []);
+  const [liveSubs, setLiveSubs] = useState(report?.super_subs || []);
   const [selectedPlayerName, setSelectedPlayerName] = useState(
     report?.starting_xi?.[0]?.player_name || ""
   );
 
+  const [swapMode, setSwapMode] = useState(false);
+  const [swapSource, setSwapSource] = useState(null);
+  const [hasLineupChanges, setHasLineupChanges] = useState(false);
+  const [savingLineup, setSavingLineup] = useState(false);
+
+  const [savingOutcome, setSavingOutcome] = useState(false);
+
   useEffect(() => {
+    setLiveXI(report?.starting_xi || []);
+    setLiveSubs(report?.super_subs || []);
     setSelectedPlayerName(report?.starting_xi?.[0]?.player_name || "");
+    setSwapSource(null);
+    setHasLineupChanges(false);
   }, [report?.report_id]);
 
   const avgOvr = useMemo(() => {
-    if (!report?.starting_xi?.length) return "0.0";
-    const sum = report.starting_xi.reduce((acc, p) => acc + Number(p.overall_rating || 0), 0);
-    return (sum / report.starting_xi.length).toFixed(1);
-  }, [report]);
+    if (!liveXI.length) return "0.0";
+    const sum = liveXI.reduce((acc, p) => acc + Number(p.overall_rating || 0), 0);
+    return (sum / liveXI.length).toFixed(1);
+  }, [liveXI]);
 
   if (!report) return null;
   const isLandscape = pitchOrientation === "horizontal";
 
+  function executeSwap(source, target) {
+    if (source.group === target.group && source.index === target.index) {
+      setSwapSource(null);
+      return;
+    }
+
+    if (source.group === "xi" && target.group === "xi") {
+      const nextXI = [...liveXI];
+      const pA = nextXI[source.index];
+      const pB = nextXI[target.index];
+      nextXI[source.index] = {
+        ...pB,
+        position_slot: pA.position_slot,
+      };
+      nextXI[target.index] = {
+        ...pA,
+        position_slot: pB.position_slot,
+      };
+      setLiveXI(nextXI);
+      setSelectedPlayerName(pB.player_name);
+    } else {
+      const xiIdx = source.group === "xi" ? source.index : target.index;
+      const subIdx = source.group === "sub" ? source.index : target.index;
+      const nextXI = [...liveXI];
+      const nextSubs = [...liveSubs];
+      const starter = nextXI[xiIdx];
+      const sub = nextSubs[subIdx];
+
+      nextXI[xiIdx] = {
+        position_slot: starter.position_slot,
+        player_name: sub.player_name,
+        overall_rating: sub.overall_rating,
+        playstyle: sub.playstyle,
+        tactical_role_reason: sub.impact_reason || starter.tactical_role_reason,
+      };
+      nextSubs[subIdx] = {
+        player_name: starter.player_name,
+        overall_rating: starter.overall_rating,
+        position_slot: starter.position_slot,
+        playstyle: starter.playstyle,
+        sub_timing: sub.sub_timing || "Menit 65+ (Rotasi Taktik)",
+        impact_reason: starter.tactical_role_reason,
+        is_supersub: false,
+      };
+
+      setLiveXI(nextXI);
+      setLiveSubs(nextSubs);
+      setSelectedPlayerName(sub.player_name);
+    }
+
+    setSwapSource(null);
+    setHasLineupChanges(true);
+  }
+
+  function handlePitchNodeTap(index, player) {
+    const clicked = {
+      group: "xi",
+      index,
+      label: `${player.position_slot} ${player.player_name}`,
+    };
+    if (!swapSource) {
+      setSwapSource(clicked);
+    } else {
+      executeSwap(swapSource, clicked);
+    }
+  }
+
+  function handleBenchNodeTap(index, sub) {
+    if (!swapMode) {
+      setSwapMode(true);
+      setSwapSource({
+        group: "sub",
+        index,
+        label: `SUB ${sub.player_name}`,
+      });
+      return;
+    }
+    const clicked = {
+      group: "sub",
+      index,
+      label: `SUB ${sub.player_name}`,
+    };
+    if (!swapSource) {
+      setSwapSource(clicked);
+    } else {
+      executeSwap(swapSource, clicked);
+    }
+  }
+
+  async function handleSaveLineup() {
+    setSavingLineup(true);
+    try {
+      const updated = await updateReportLineup(report.report_id, {
+        starting_xi: liveXI,
+        super_subs: liveSubs,
+      });
+      setHasLineupChanges(false);
+      onReportUpdated?.(updated);
+    } finally {
+      setSavingLineup(false);
+    }
+  }
+
+  function handleResetLineup() {
+    setLiveXI(report.starting_xi || []);
+    setLiveSubs(report.super_subs || []);
+    setSwapSource(null);
+    setHasLineupChanges(false);
+  }
+
+  async function handleQuickOutcome(outcome) {
+    setSavingOutcome(true);
+    try {
+      const nextVal = report.match_result === outcome ? null : outcome;
+      const updated = await updateMatchResult(report.report_id, {
+        match_result: nextVal,
+        score_for: report.score_for,
+        score_against: report.score_against,
+        result_notes: report.result_notes,
+      });
+      onReportUpdated?.(updated);
+    } finally {
+      setSavingOutcome(false);
+    }
+  }
+
+  const weaknesses = report.opponent_weaknesses || [];
+
   return (
     <div className="space-y-5">
-      {/* Unified Executive Tactical Summary Panel */}
+      {/* Executive Tactical Summary Panel */}
       <section aria-label="Tactical summary" className="panel p-6">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-start">
           <div className="max-w-2xl space-y-2">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md bg-accent-soft px-2.5 py-0.5 text-xs font-semibold text-accent">
-                Recommended Team Playstyle
+                {report.analysis_mode === "quick_scout"
+                  ? "Pre-Match Quick Scout"
+                  : "Recommended Team Playstyle"}
               </span>
               {report.created_at && (
                 <span className="font-mono text-xs text-ink-muted tabular-nums">
@@ -80,9 +234,9 @@ export default function AnalysisReportView({ report }) {
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-ink-muted">Instructions</dt>
+              <dt className="text-xs text-ink-muted">Super-Subs</dt>
               <dd className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">
-                {report.individual_instructions.length}
+                {liveSubs.length}
               </dd>
             </div>
             <div>
@@ -95,23 +249,52 @@ export default function AnalysisReportView({ report }) {
         </div>
 
         <div className="mt-6 border-t border-line pt-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-              Match Diagnosis
+              {report.analysis_mode === "quick_scout"
+                ? "Pre-Match Opponent Scouting"
+                : "Match Diagnosis"}
             </h3>
-            {report.notes && (
-              <span className="rounded-md bg-muted px-2.5 py-1 text-xs text-ink-muted">
-                {report.notes}
-              </span>
-            )}
+
+            {/* Quick 1-Tap Match Outcome Logger */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-xs text-ink-muted">Match Result:</span>
+              {["Win", "Draw", "Loss"].map((outcome) => {
+                const active = report.match_result === outcome;
+                return (
+                  <button
+                    key={outcome}
+                    type="button"
+                    disabled={savingOutcome}
+                    aria-pressed={active}
+                    onClick={() => handleQuickOutcome(outcome)}
+                    className={`min-h-[44px] min-w-[54px] rounded-lg border px-3.5 text-xs font-semibold transition-colors ${
+                      active
+                        ? outcome === "Win"
+                          ? "border-emerald-500/50 bg-accent text-accent-contrast"
+                          : outcome === "Draw"
+                            ? "border-amber-500/50 bg-amber-500 text-black"
+                            : "border-red-500/50 bg-red-600 text-white"
+                        : "border-line bg-muted text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    {outcome}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <p className="mt-2 max-w-4xl text-sm leading-relaxed text-ink">
+
+          <p className="mt-2.5 max-w-4xl text-sm leading-relaxed text-ink">
             {report.match_diagnosis}
           </p>
+          {report.notes && (
+            <p className="mt-2 text-xs text-ink-muted">Context note: {report.notes}</p>
+          )}
         </div>
       </section>
 
-      {/* Split Workspace: Tactical Details + Sticky 2D Pitch */}
+      {/* Main Split Workspace: Tactical Details + Sticky 2D Pitch & Bench Plan */}
       <div
         className={
           isLandscape
@@ -119,29 +302,117 @@ export default function AnalysisReportView({ report }) {
             : "grid grid-cols-1 gap-5 md:grid-cols-12 md:items-start"
         }
       >
-        {/* 2D Pitch */}
+        {/* Right Column (or Top in Landscape): 2D Tactical Pitch + Bench & Super-Sub Plan */}
         <div
           className={
             isLandscape
-              ? "w-full"
-              : "order-1 md:order-2 md:col-span-5 md:sticky md:top-20 lg:top-8"
+              ? "grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start"
+              : "order-1 space-y-5 md:order-2 md:col-span-5 lg:top-8"
           }
         >
-          <TacticalPitch
-            formation={report.recommended_formation}
-            playstyle={report.recommended_team_playstyle.playstyle}
-            startingXI={report.starting_xi}
-            individualInstructions={report.individual_instructions}
-            orientation={pitchOrientation}
-            onToggleOrientation={() =>
-              setPitchOrientation((prev) => (prev === "vertical" ? "horizontal" : "vertical"))
-            }
-            selectedPlayerName={selectedPlayerName}
-            onSelectPlayer={setSelectedPlayerName}
-          />
+          <div className={isLandscape ? "lg:col-span-8" : ""}>
+            <TacticalPitch
+              formation={report.recommended_formation}
+              startingXI={liveXI}
+              individualInstructions={report.individual_instructions}
+              orientation={pitchOrientation}
+              onToggleOrientation={() =>
+                setPitchOrientation((prev) => (prev === "vertical" ? "horizontal" : "vertical"))
+              }
+              selectedPlayerName={selectedPlayerName}
+              onSelectPlayer={setSelectedPlayerName}
+              swapMode={swapMode}
+              onToggleSwapMode={() => {
+                setSwapMode((prev) => !prev);
+                setSwapSource(null);
+              }}
+              swapSource={swapSource}
+              onPitchNodeTap={handlePitchNodeTap}
+              hasLineupChanges={hasLineupChanges}
+              onSaveLineup={handleSaveLineup}
+              onResetLineup={handleResetLineup}
+              savingLineup={savingLineup}
+            />
+          </div>
+
+          {/* Bench & Super-Sub Plan Card (Right beside/below 2D Pitch, supports Tap-to-Swap!) */}
+          <section
+            aria-label="Bench and Super-Sub Plan"
+            className={`panel p-5 sm:p-6 ${isLandscape ? "lg:col-span-4" : ""}`}
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-ink">Bench & Super-Sub Plan</h3>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Tap any substitute to swap onto the 2D pitch.
+                </p>
+              </div>
+              <span className="font-mono text-xs text-ink-muted tabular-nums">
+                {liveSubs.length} players
+              </span>
+            </div>
+
+            {liveSubs.length === 0 ? (
+              <p className="mt-3 text-xs leading-relaxed text-ink-muted">
+                Add 12 to 16 players in My Squad so Tactica can prepare a 4 to 5-man Super-Sub
+                bench without overlapping your Starting XI.
+              </p>
+            ) : (
+              <ul className="mt-4 space-y-2.5">
+                {liveSubs.map((sub, idx) => {
+                  const isSwapPicked =
+                    swapSource?.group === "sub" && swapSource?.index === idx;
+                  return (
+                    <li key={`${sub.player_name}-${idx}`}>
+                      <button
+                        type="button"
+                        onClick={() => handleBenchNodeTap(idx, sub)}
+                        aria-pressed={isSwapPicked}
+                        className={`flex min-h-[56px] w-full flex-col gap-1.5 rounded-xl border p-3.5 text-left transition-colors ${
+                          isSwapPicked
+                            ? "border-amber-400 bg-amber-50 dark:bg-amber-950/40"
+                            : "border-line bg-muted/50 hover:border-accent hover:bg-accent-soft"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent">
+                              {sub.position_slot}
+                            </span>
+                            <span className="text-sm font-semibold text-ink">
+                              {sub.player_name}
+                            </span>
+                            <span className="font-mono text-xs font-semibold text-ink-muted tabular-nums">
+                              {sub.overall_rating}
+                            </span>
+                            {sub.is_supersub && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent-contrast">
+                                <Zap className="h-2.5 w-2.5" aria-hidden="true" />
+                                Super-sub
+                              </span>
+                            )}
+                          </div>
+                          <ArrowLeftRight className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                          <span className="font-medium text-accent">{sub.playstyle}</span>
+                          <span className="font-mono text-ink-muted">{sub.sub_timing}</span>
+                        </div>
+
+                        <p className="text-xs leading-relaxed text-ink-muted">
+                          {sub.impact_reason}
+                        </p>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
         </div>
 
-        {/* Tactical Action Plan + Instructions + Starting XI */}
+        {/* Left Column: Opponent Weaknesses, Actionable Tips, Instructions, Starting XI */}
         <div
           className={
             isLandscape
@@ -150,10 +421,42 @@ export default function AnalysisReportView({ report }) {
           }
         >
           <div className={isLandscape ? "space-y-5 lg:col-span-7" : "space-y-5"}>
+            {/* Opponent Weaknesses (3 Points) */}
+            {weaknesses.length > 0 && (
+              <section className="panel p-6">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-ink">
+                    Opponent Weaknesses to Exploit
+                  </h3>
+                  <span className="font-mono text-xs text-ink-muted tabular-nums">
+                    {weaknesses.length} gaps
+                  </span>
+                </div>
+
+                <ul className="mt-4 divide-y divide-line">
+                  {weaknesses.map((item, idx) => (
+                    <li
+                      key={idx}
+                      className="flex items-start gap-3.5 py-3 first:pt-0 last:pb-0"
+                    >
+                      <span className="mt-0.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 tabular-nums">
+                        W{idx + 1}
+                      </span>
+                      <span className="text-sm leading-relaxed text-ink">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {/* Next-Match Adjustments */}
             <section className="panel p-6">
               <div className="flex items-baseline justify-between gap-2">
-                <h3 className="text-sm font-semibold text-ink">Next-Match Adjustments</h3>
+                <h3 className="text-sm font-semibold text-ink">
+                  {report.analysis_mode === "quick_scout"
+                    ? "Kick-Off Gameplan Priorities"
+                    : "Next-Match Adjustments"}
+                </h3>
                 <span className="font-mono text-xs text-ink-muted tabular-nums">
                   {report.actionable_tips.length} priorities
                 </span>
@@ -169,57 +472,6 @@ export default function AnalysisReportView({ report }) {
                   </li>
                 ))}
               </ol>
-            </section>
-
-            {/* Super-Sub Impact Bench */}
-            <section className="panel p-6">
-              <div className="flex items-baseline justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-ink">Super-Sub Impact Bench</h3>
-                  <p className="mt-0.5 text-xs text-ink-muted">
-                    Second-half impact substitutes from your remaining squad.
-                  </p>
-                </div>
-                <span className="font-mono text-xs text-ink-muted tabular-nums">
-                  {report.super_subs?.length || 0} subs
-                </span>
-              </div>
-
-              {!report.super_subs || report.super_subs.length === 0 ? (
-                <p className="mt-3 text-xs text-ink-muted">
-                  Add more than 11 players in My Squad to receive tailored Super-Sub recommendations.
-                </p>
-              ) : (
-                <ul className="mt-4 divide-y divide-line">
-                  {report.super_subs.map((sub, idx) => (
-                    <li
-                      key={`${sub.player_name}-${idx}`}
-                      className="flex flex-col gap-1.5 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent">
-                            {sub.primary_position}
-                          </span>
-                          <span className="text-sm font-semibold text-ink">{sub.player_name}</span>
-                          <span className="font-mono text-xs font-semibold text-ink-muted tabular-nums">
-                            {sub.overall_rating}
-                          </span>
-                          <span className="text-xs font-medium text-accent">{sub.playstyle}</span>
-                        </div>
-                        <p className="text-xs leading-relaxed text-ink-muted">{sub.impact_reason}</p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-ink-muted sm:flex-col sm:items-end sm:gap-1">
-                        <span className="rounded-md bg-muted px-2 py-0.5 font-semibold text-ink">
-                          For {sub.target_slot}
-                        </span>
-                        <span className="tabular-nums">{sub.minute_window}</span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
             </section>
 
             {/* Individual Instructions */}
@@ -245,7 +497,7 @@ export default function AnalysisReportView({ report }) {
                         <button
                           type="button"
                           onClick={() => setSelectedPlayerName(inst.player_name)}
-                          className={`flex h-full w-full items-start gap-3 rounded-xl p-4 text-left transition-colors ${
+                          className={`flex min-h-[60px] h-full w-full items-start gap-3 rounded-xl p-4 text-left transition-colors ${
                             isFocused
                               ? "bg-accent-soft ring-1 ring-accent"
                               : "bg-muted/70 hover:bg-muted"
@@ -278,24 +530,28 @@ export default function AnalysisReportView({ report }) {
               <div>
                 <h3 className="text-sm font-semibold text-ink">Starting XI</h3>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Selected strictly from your saved squad. Click a player to inspect on the pitch.
+                  Selected strictly from your saved squad. Tap a player to inspect on the pitch.
                 </p>
               </div>
-              <span className="font-mono text-xs text-ink-muted tabular-nums">
-                {report.starting_xi.length}
-              </span>
+              <span className="font-mono text-xs text-ink-muted tabular-nums">{liveXI.length}</span>
             </div>
 
             <ul className="divide-y divide-line border-t border-line">
-              {report.starting_xi.map((player, idx) => {
+              {liveXI.map((player, idx) => {
                 const isSelected = selectedPlayerName === player.player_name;
                 return (
                   <li key={`${player.position_slot}-${player.player_name}-${idx}`}>
                     <button
                       type="button"
-                      onClick={() => setSelectedPlayerName(player.player_name)}
+                      onClick={() => {
+                        if (swapMode) {
+                          handlePitchNodeTap(idx, player);
+                        } else {
+                          setSelectedPlayerName(player.player_name);
+                        }
+                      }}
                       aria-pressed={isSelected}
-                      className={`flex min-h-[52px] w-full items-start gap-3.5 px-6 py-3.5 text-left transition-colors ${
+                      className={`flex min-h-[54px] w-full items-start gap-3.5 px-6 py-3.5 text-left transition-colors ${
                         isSelected ? "bg-accent-soft" : "hover:bg-muted/60"
                       }`}
                     >

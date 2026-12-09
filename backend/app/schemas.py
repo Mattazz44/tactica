@@ -67,6 +67,7 @@ class PlayerUpsertRequest(BaseModel):
     key_strengths: str = Field(min_length=1, max_length=400)
     skills: list[str] = Field(default_factory=list)
     is_supersub: bool = False
+    image_url: str | None = Field(default=None, max_length=4096)
 
 
 class PlayerQuickUpdateRequest(BaseModel):
@@ -77,6 +78,7 @@ class PlayerQuickUpdateRequest(BaseModel):
     key_strengths: str | None = Field(default=None, min_length=1, max_length=400)
     skills: list[str] | None = None
     is_supersub: bool | None = None
+    image_url: str | None = Field(default=None, max_length=4096)
 
 
 class PlayerOut(BaseModel):
@@ -88,6 +90,7 @@ class PlayerOut(BaseModel):
     primary_position: PrimaryPosition
     playstyle: str
     key_strengths: str
+    image_url: str | None = None
     skills: list[str] = Field(default_factory=list)
     is_supersub: bool = False
     created_at: datetime
@@ -107,6 +110,14 @@ class SquadUploadResponse(BaseModel):
     updated_count: int
     squad_total: int
     extracted_players: list[PlayerOut]
+
+
+class SquadRefreshImagesResponse(BaseModel):
+    checked_count: int
+    updated_count: int
+    failed_count: int
+    squad_total: int
+    players: list[PlayerOut]
 
 
 class PlayerDeleteResponse(BaseModel):

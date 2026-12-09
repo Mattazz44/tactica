@@ -4,6 +4,7 @@ import {
   fetchHealth,
   fetchNetworkInfo,
   fetchSavedAnalyses,
+  updateMatchResult,
 } from "./lib/api";
 import MatchAnalyzerView from "./components/MatchAnalyzerView";
 import NavigationShell from "./components/NavigationShell";
@@ -12,9 +13,9 @@ import SquadView from "./components/SquadView";
 
 function getInitialTheme() {
   try {
-    return localStorage.getItem("tactica-theme") === "dark" ? "dark" : "light";
+    return localStorage.getItem("tactica-theme-v2") === "light" ? "light" : "dark";
   } catch {
-    return "light";
+    return "dark";
   }
 }
 
@@ -28,6 +29,7 @@ export default function App() {
   const [backendOffline, setBackendOffline] = useState(false);
 
   const [reports, setReports] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
   const [reportsLoading, setReportsLoading] = useState(true);
   const [reportsError, setReportsError] = useState("");
   const [activeReport, setActiveReport] = useState(null);
@@ -35,7 +37,7 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
     try {
-      localStorage.setItem("tactica-theme", theme);
+      localStorage.setItem("tactica-theme-v2", theme);
     } catch {
       // Ignore storage errors in private browsing modes.
     }
@@ -67,6 +69,7 @@ export default function App() {
     try {
       const data = await fetchSavedAnalyses();
       setReports(data.reports || []);
+      setAnalytics(data.analytics || null);
       setActiveReport((current) => current || (data.reports && data.reports[0]) || null);
     } catch (err) {
       setReportsError(err.message || "Could not load saved match reports.");
@@ -82,18 +85,28 @@ export default function App() {
 
   function handleAnalysisComplete(newReport) {
     setActiveReport(newReport);
-    setReports((prev) => [newReport, ...prev.filter((r) => r.report_id !== newReport.report_id)]);
+    loadReports();
+  }
+
+  function handleReportUpdated(updatedReport) {
+    setActiveReport((current) =>
+      current && current.report_id === updatedReport.report_id ? updatedReport : current
+    );
+    loadReports();
+  }
+
+  async function handleUpdateReportResult(reportId, payload) {
+    const updated = await updateMatchResult(reportId, payload);
+    handleReportUpdated(updated);
+    return updated;
   }
 
   async function handleDeleteReport(reportId) {
     await deleteSavedAnalysis(reportId);
-    setReports((prev) => {
-      const next = prev.filter((r) => r.report_id !== reportId);
-      setActiveReport((current) =>
-        current && current.report_id === reportId ? next[0] || null : current
-      );
-      return next;
-    });
+    setActiveReport((current) =>
+      current && current.report_id === reportId ? null : current
+    );
+    await loadReports();
   }
 
   return (
@@ -119,6 +132,7 @@ export default function App() {
           squadCount={squadCount}
           activeReport={activeReport}
           onAnalysisComplete={handleAnalysisComplete}
+          onReportUpdated={handleReportUpdated}
           onGoToSquad={() => setActiveTab("squad")}
         />
       )}
@@ -133,6 +147,7 @@ export default function App() {
       {activeTab === "reports" && (
         <ReportsHistoryView
           reports={reports}
+          analytics={analytics}
           loading={reportsLoading}
           error={reportsError}
           onRetry={loadReports}
@@ -140,6 +155,7 @@ export default function App() {
             setActiveReport(report);
             setActiveTab("analyzer");
           }}
+          onUpdateResult={handleUpdateReportResult}
           onDeleteReport={handleDeleteReport}
           onGoToAnalyzer={() => setActiveTab("analyzer")}
         />

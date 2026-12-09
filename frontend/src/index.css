@@ -21,19 +21,19 @@
 
 .dark {
   --bg-canvas: #09090b;
-  --bg-surface: #121215;
-  --bg-muted: #18181b;
+  --bg-surface: #18181b;
+  --bg-muted: #111114;
   --bg-subtle-hover: #27272a;
   --border-subtle: #27272a;
   --border-strong: #52525b;
-  --ink-primary: #f8fafc;
+  --ink-primary: #fafafa;
   --ink-secondary: #a1a1aa;
   --accent: #10b981;
   --accent-hover: #059669;
   --accent-contrast: #09090b;
   --accent-soft: rgba(16, 185, 129, 0.14);
-  --accent-border: rgba(16, 185, 129, 0.32);
-  --shadow-card: none;
+  --accent-border: rgba(16, 185, 129, 0.34);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
 @layer base {

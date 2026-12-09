@@ -1,8 +1,10 @@
+import asyncio
 import io
 import sqlite3
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
+import httpx
 from PIL import Image
 import pytest
 from sqlalchemy import create_engine
@@ -17,6 +19,16 @@ from app.schemas import (
     SuperSubRecommendation,
     TacticalAnalysisGeminiSchema,
     TeamPlaystyleRecommendation,
+)
+from app.services.gemini_service import (
+    GEMINI_MODEL_FALLBACK_CHAIN,
+    GeminiAnalysisError,
+    generate_content_with_fallback,
+)
+from app.services.image_search_service import (
+    THESPORTSDB_SEARCH_URL,
+    fetch_player_image,
+    resolve_player_full_name,
 )
 
 
@@ -125,9 +137,145 @@ def test_sqlite_v1_to_v2_auto_migration(tmp_path):
 
     assert "skills_json" in player_cols
     assert "is_supersub" in player_cols
+    assert "image_url" in player_cols
     assert "match_result" in report_cols
     assert "analysis_mode" in report_cols
     assert saved_row == ("K. Mbappé", "[]", 0)
+
+
+def test_fetch_player_image_thesportsdb_and_name_expansion():
+    captured_calls: list[tuple[str, dict]] = []
+
+    class FakeResponse:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    async def fake_get(self, url, params=None, **kwargs):
+        captured_calls.append((url, params or {}))
+        q = (params or {}).get("p", "")
+        if q == "Joshua Kimmich":
+            return FakeResponse(
+                {
+                    "player": [
+                        {
+                            "strPlayer": "Joshua Kimmich",
+                            "strSport": "Soccer",
+                            "strCutout": "https://r2.thesportsdb.com/images/media/player/cutout/kimmich.png",
+                            "strThumb": "https://r2.thesportsdb.com/images/media/player/thumb/kimmich.jpg",
+                        }
+                    ]
+                }
+            )
+        if q == "Thomas Muller":
+            return FakeResponse(
+                {
+                    "player": [
+                        {
+                            "strPlayer": "Thomas Muller",
+                            "strSport": "Soccer",
+                            "strCutout": None,
+                            "strThumb": "https://r2.thesportsdb.com/images/media/player/thumb/muller.jpg",
+                        }
+                    ]
+                }
+            )
+        return FakeResponse({"player": None})
+
+    assert asyncio.run(resolve_player_full_name("J. Kimmich")) == "Joshua Kimmich"
+    assert asyncio.run(resolve_player_full_name("M. de Ligt")) == "Matthijs de Ligt"
+    assert asyncio.run(resolve_player_full_name("T. Müller")) == "Thomas Muller"
+
+    with patch.object(httpx.AsyncClient, "get", new=fake_get):
+        kimmich_url = asyncio.run(fetch_player_image("J. Kimmich"))
+        muller_url = asyncio.run(fetch_player_image("T. Müller"))
+
+    # Priority 1: strCutout; Priority 2 fallback: strThumb
+    assert kimmich_url == "https://r2.thesportsdb.com/images/media/player/cutout/kimmich.png"
+    assert muller_url == "https://r2.thesportsdb.com/images/media/player/thumb/muller.jpg"
+    assert captured_calls[0] == (THESPORTSDB_SEARCH_URL, {"p": "Joshua Kimmich"})
+    assert captured_calls[1] == (THESPORTSDB_SEARCH_URL, {"p": "Thomas Muller"})
+
+    # Graceful fallback on network failure
+    async def failing_get(self, url, params=None, **kwargs):
+        raise httpx.ConnectError("Network unreachable")
+
+    with patch.object(httpx.AsyncClient, "get", new=failing_get):
+        assert asyncio.run(fetch_player_image("M. de Ligt")) is None
+
+
+def test_squad_refresh_images_and_edit_name_refetch(client: TestClient):
+    # Create two players without photos and one with an existing photo
+    with patch("app.routers.squad.fetch_player_image", new=AsyncMock(return_value=None)):
+        r1 = client.post(
+            "/api/squad",
+            json={
+                "name": "J. Kimmich",
+                "overall_rating": 98,
+                "primary_position": "DMF",
+                "playstyle": "Orchestrator",
+                "key_strengths": "Precise long diagonal switches.",
+            },
+        )
+        r2 = client.post(
+            "/api/squad",
+            json={
+                "name": "M. de Ligt",
+                "overall_rating": 97,
+                "primary_position": "CB",
+                "playstyle": "Build Up",
+                "key_strengths": "Dominates aerial duels.",
+            },
+        )
+        r3 = client.post(
+            "/api/squad",
+            json={
+                "name": "M. Neuer",
+                "overall_rating": 97,
+                "primary_position": "GK",
+                "playstyle": "Offensive Goalkeeper",
+                "key_strengths": "Sweeps behind high line.",
+                "image_url": "https://r2.thesportsdb.com/existing-neuer.png",
+            },
+        )
+    assert r1.status_code == 200 and r2.status_code == 200 and r3.status_code == 200
+    kimmich_id = r1.json()["id"]
+
+    mock_refresh = AsyncMock(
+        side_effect=lambda name: f"https://r2.thesportsdb.com/{name.lower().replace(' ', '_').replace('.', '')}.png"
+    )
+    with (
+        patch("app.routers.squad.prime_full_name_cache", new=AsyncMock(return_value=None)),
+        patch("app.routers.squad.fetch_player_image", new=mock_refresh),
+    ):
+        refresh_res = client.post("/api/squad/refresh-images")
+
+    assert refresh_res.status_code == 200
+    payload = refresh_res.json()
+    assert payload["checked_count"] == 2
+    assert payload["updated_count"] == 2
+    assert payload["failed_count"] == 0
+    assert mock_refresh.await_count == 2
+    by_name = {p["name"]: p["image_url"] for p in payload["players"]}
+    assert by_name["J. Kimmich"] == "https://r2.thesportsdb.com/j_kimmich.png"
+    assert by_name["M. de Ligt"] == "https://r2.thesportsdb.com/m_de_ligt.png"
+    assert by_name["M. Neuer"] == "https://r2.thesportsdb.com/existing-neuer.png"
+
+    # Editing name via Quick Edit (PATCH) must automatically re-fetch image_url for the new name
+    mock_edit_fetch = AsyncMock(return_value="https://r2.thesportsdb.com/joshua_kimmich_new.png")
+    with patch("app.routers.squad.fetch_player_image", new=mock_edit_fetch):
+        edit_res = client.patch(
+            f"/api/squad/{kimmich_id}",
+            json={"name": "Joshua Kimmich"},
+        )
+    assert edit_res.status_code == 200
+    mock_edit_fetch.assert_awaited_once_with("Joshua Kimmich")
+    assert edit_res.json()["image_url"] == "https://r2.thesportsdb.com/joshua_kimmich_new.png"
 
 
 def test_squad_upload_skills_quick_edit_and_supersub_toggle(client: TestClient):
@@ -151,7 +299,13 @@ def test_squad_upload_skills_quick_edit_and_supersub_toggle(client: TestClient):
             key_strengths="High-impact dribbler off the bench.",
         ),
     ]
-    with patch("app.routers.squad.extract_squad_from_images", return_value=batch):
+    mock_fetch_img = AsyncMock(
+        side_effect=lambda name: f"https://img.example.com/{name.lower().replace(' ', '-')}.jpg"
+    )
+    with (
+        patch("app.routers.squad.extract_squad_from_images", return_value=batch),
+        patch("app.routers.squad.fetch_player_image", new=mock_fetch_img),
+    ):
         res = client.post(
             "/api/squad/upload",
             files=[("files", ("squad1.png", make_test_png(), "image/png"))],
@@ -159,19 +313,38 @@ def test_squad_upload_skills_quick_edit_and_supersub_toggle(client: TestClient):
     assert res.status_code == 200
     players = res.json()["extracted_players"]
     mbappe_id = players[0]["id"]
+    assert mock_fetch_img.await_count == 2
+    assert players[0]["image_url"] == "https://img.example.com/k.-mbappc.jpg"
+    assert players[1]["image_url"] == "https://img.example.com/r.-leão.jpg"
     assert players[1]["is_supersub"] is True
     assert "Super-sub" in players[1]["skills"]
 
+    # Re-uploading when players already have image_url should NOT re-fetch portraits
+    mock_refetch = AsyncMock(return_value="https://img.example.com/should-not-overwrite.jpg")
+    with (
+        patch("app.routers.squad.extract_squad_from_images", return_value=batch),
+        patch("app.routers.squad.fetch_player_image", new=mock_refetch),
+    ):
+        res_second = client.post(
+            "/api/squad/upload",
+            files=[("files", ("squad2.png", make_test_png(), "image/png"))],
+        )
+    assert res_second.status_code == 200
+    assert mock_refetch.await_count == 0
+    assert res_second.json()["extracted_players"][0]["image_url"] == "https://img.example.com/k.-mbappc.jpg"
+
     # Quick Edit OCR typo + toggle Super-sub badge on via PATCH /api/squad/{id}
-    patch_res = client.patch(
-        f"/api/squad/{mbappe_id}",
-        json={"name": "K. Mbappé", "overall_rating": 101, "is_supersub": True},
-    )
+    with patch("app.routers.squad.fetch_player_image", new=AsyncMock(return_value="https://r2.thesportsdb.com/mbappe-fixed.png")):
+        patch_res = client.patch(
+            f"/api/squad/{mbappe_id}",
+            json={"name": "K. Mbappé", "overall_rating": 101, "is_supersub": True},
+        )
     assert patch_res.status_code == 200
     patched = patch_res.json()
     assert patched["name"] == "K. Mbappé"
     assert patched["overall_rating"] == 101
     assert patched["is_supersub"] is True
+    assert patched["image_url"] == "https://r2.thesportsdb.com/mbappe-fixed.png"
     assert "Super-sub" in patched["skills"]
 
     list_res = client.get("/api/squad", params={"supersub_only": True})
@@ -269,3 +442,132 @@ def test_analyze_quick_scout_lineup_swap_and_analytics(client: TestClient):
     assert analytics["win_rate"] == 100.0
     assert analytics["most_effective_formation"] == "4-2-1-3"
     assert analytics["best_team_playstyle"] == "Long Ball Counter"
+
+
+def test_gemini_503_429_auto_retry_and_fallback_chain():
+    from google.genai import errors as genai_errors
+    from app.schemas import SquadExtractionSchema
+
+    assert GEMINI_MODEL_FALLBACK_CHAIN == (
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-4-hydrogen",
+        "gemini-2.5-flash-lite",
+    )
+
+    attempted_calls: list[tuple[str, str, type]] = []
+    sleep_delays: list[float] = []
+
+    valid_json_text = (
+        '{"players": [{"name": "K. Mbappé", "overall_rating": 101, '
+        '"primary_position": "CF", "playstyle": "Goal Poacher", '
+        '"skills": ["Double Touch"], "is_supersub": false, '
+        '"key_strengths": "Sharp diagonal sprints behind high lines."}]}'
+    )
+
+    def fake_generate_content(*, model, contents, config):
+        attempted_calls.append((model, config.response_mime_type, config.response_schema))
+        # Model 1 ("gemini-3.5-flash-lite"): fails 3 times (initial + 2 retries) with 503 UNAVAILABLE
+        if model == "gemini-3.5-flash-lite":
+            raise genai_errors.ServerError(
+                503,
+                {
+                    "error": {
+                        "code": 503,
+                        "message": "This model is currently experiencing high demand.",
+                        "status": "UNAVAILABLE",
+                    }
+                },
+            )
+        # Model 2 ("gemini-3.8-flash"): fails once with 429 RESOURCE_EXHAUSTED, then succeeds on Retry 1!
+        if model == "gemini-3.8-flash":
+            model_attempts = sum(1 for m, _, _ in attempted_calls if m == "gemini-3.8-flash")
+            if model_attempts == 1:
+                raise genai_errors.ClientError(
+                    429,
+                    {
+                        "error": {
+                            "code": 429,
+                            "message": "Resource exhausted.",
+                            "status": "RESOURCE_EXHAUSTED",
+                        }
+                    },
+                )
+            fake_resp = MagicMock()
+            fake_resp.parsed = None
+            fake_resp.text = valid_json_text
+            return fake_resp
+
+        raise AssertionError(f"Should not have needed model {model}")
+
+    fake_client = MagicMock()
+    fake_client.models.generate_content.side_effect = fake_generate_content
+
+    with patch("app.services.gemini_service.time.sleep", side_effect=lambda d: sleep_delays.append(d)):
+        parsed = generate_content_with_fallback(
+            client=fake_client,
+            contents=["Test OCR prompt"],
+            schema_cls=SquadExtractionSchema,
+            temperature=0.1,
+        )
+
+    assert isinstance(parsed, SquadExtractionSchema)
+    assert len(parsed.players) == 1
+    assert parsed.players[0].name == "K. Mbappé"
+
+    # 3 attempts on gemini-3.5-flash-lite (1 initial + 2 retries) + 2 attempts on gemini-3.8-flash (1 initial + 1 retry)
+    assert [m for m, _, _ in attempted_calls] == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.8-flash",
+    ]
+    # Exponential backoff: 1.0s, 2.0s on model 1; 1.0s on model 2
+    assert sleep_delays == [1.0, 2.0, 1.0]
+    # Every call consistently received response_mime_type="application/json" and SquadExtractionSchema
+    assert all(mime == "application/json" and schema is SquadExtractionSchema for _, mime, schema in attempted_calls)
+
+
+def test_gemini_fallback_raises_only_when_all_four_models_fail():
+    from google.genai import errors as genai_errors
+    from app.schemas import SquadExtractionSchema
+
+    models_hit: list[str] = []
+
+    def always_503(*, model, contents, config):
+        models_hit.append(model)
+        raise genai_errors.ServerError(
+            503,
+            {"error": {"code": 503, "message": "High demand", "status": "UNAVAILABLE"}},
+        )
+
+    fake_client = MagicMock()
+    fake_client.models.generate_content.side_effect = always_503
+
+    with (
+        patch("app.services.gemini_service.time.sleep", return_value=None),
+        pytest.raises(GeminiAnalysisError, match="All Gemini models in fallback chain"),
+    ):
+        generate_content_with_fallback(
+            client=fake_client,
+            contents=["Test prompt"],
+            schema_cls=SquadExtractionSchema,
+        )
+
+    # Each of the 4 models in priority order was tried 3 times (initial + 2 retries) = 12 total attempts
+    assert len(models_hit) == 12
+    assert models_hit == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.8-flash",
+        "gemini-3.8-flash",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash-lite",
+    ]

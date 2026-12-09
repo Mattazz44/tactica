@@ -37,10 +37,11 @@ export async function fetchNetworkInfo() {
   return parseResponse(await fetch(`${getApiBaseUrl()}/api/network-info`));
 }
 
-export async function fetchSquad({ position = "ALL", search = "" } = {}) {
+export async function fetchSquad({ position = "ALL", search = "", supersubOnly = false } = {}) {
   const params = new URLSearchParams();
   if (position && position !== "ALL") params.set("position", position);
   if (search && search.trim()) params.set("search", search.trim());
+  if (supersubOnly) params.set("supersub_only", "true");
   const qs = params.toString() ? `?${params.toString()}` : "";
   return parseResponse(await fetch(`${getApiBaseUrl()}/api/squad${qs}`));
 }
@@ -68,6 +69,24 @@ export async function upsertManualPlayer(player) {
   );
 }
 
+export async function quickUpdatePlayer(playerId, updates) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/squad/${playerId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    })
+  );
+}
+
+export async function refreshSquadImages() {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/squad/refresh-images`, {
+      method: "POST",
+    })
+  );
+}
+
 export async function deleteSquadPlayer(playerId) {
   return parseResponse(
     await fetch(`${getApiBaseUrl()}/api/squad/${playerId}`, { method: "DELETE" })
@@ -89,6 +108,40 @@ export async function analyzeMatch({ matchStatsImages, gameplayImages = [], note
     await fetch(`${getApiBaseUrl()}/api/analyze-match`, {
       method: "POST",
       body: formData,
+    })
+  );
+}
+
+export async function quickScoutOpponent({ opponentImage, notes = "" }) {
+  const formData = new FormData();
+  formData.append("opponent_image", opponentImage);
+  if (notes && notes.trim()) {
+    formData.append("notes", notes.trim());
+  }
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/quick-scout`, {
+      method: "POST",
+      body: formData,
+    })
+  );
+}
+
+export async function updateMatchResult(reportId, payload) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/analyses/${reportId}/result`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function updateReportLineup(reportId, payload) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/analyses/${reportId}/lineup`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     })
   );
 }

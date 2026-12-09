@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, Plus, RefreshCw, Search, Upload, X } from "lucide-react";
+import { AlertCircle, Camera, Plus, RefreshCw, Search, Upload, X, Zap } from "lucide-react";
 import {
   deleteSquadPlayer,
   fetchSquad,
+  quickUpdatePlayer,
+  refreshSquadImages,
   uploadSquadScreenshots,
   upsertManualPlayer,
 } from "../lib/api";
 import { COMMON_PLAYSTYLES, POSITION_FILTERS } from "../lib/formations";
+import LiveCaptureModal from "./LiveCaptureModal";
 import PlayerCard from "./PlayerCard";
 import UploadDropzone from "./UploadDropzone";
 
@@ -15,14 +18,18 @@ const INITIAL_FORM = {
   overall_rating: "95",
   primary_position: "CF",
   playstyle: "Goal Poacher",
+  skillsText: "",
+  is_supersub: false,
   key_strengths: "",
 };
 
 export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
   const [players, setPlayers] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [supersubCount, setSupersubCount] = useState(0);
   const [positionCounts, setPositionCounts] = useState({});
   const [activePosition, setActivePosition] = useState("ALL");
+  const [supersubOnly, setSupersubOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -31,19 +38,28 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
   const [uploading, setUploading] = useState(false);
   const [uploadNotice, setUploadNotice] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+  const [updatingId, setUpdatingId] = useState(null);
+  const [refreshingPhotos, setRefreshingPhotos] = useState(false);
+
+  const [liveCaptureOpen, setLiveCaptureOpen] = useState(false);
 
   const [manualOpen, setManualOpen] = useState(false);
   const [manualForm, setManualForm] = useState(INITIAL_FORM);
   const [manualSaving, setManualSaving] = useState(false);
   const [manualError, setManualError] = useState("");
 
-  async function loadSquad(position = activePosition, search = searchQuery) {
+  async function loadSquad(
+    position = activePosition,
+    search = searchQuery,
+    onlySuper = supersubOnly
+  ) {
     setLoading(true);
     setError("");
     try {
-      const data = await fetchSquad({ position, search });
+      const data = await fetchSquad({ position, search, supersubOnly: onlySuper });
       setPlayers(data.players);
       setTotalCount(data.total);
+      setSupersubCount(data.supersub_count || 0);
       setPositionCounts(data.position_counts || {});
       onSquadCountChange?.(data.total);
     } catch (err) {
@@ -54,12 +70,12 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
   }
 
   useEffect(() => {
-    loadSquad(activePosition, searchQuery);
-  }, [activePosition]);
+    loadSquad(activePosition, searchQuery, supersubOnly);
+  }, [activePosition, supersubOnly]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      loadSquad(activePosition, searchQuery);
+      loadSquad(activePosition, searchQuery, supersubOnly);
     }, 200);
     return () => clearTimeout(timer);
   }, [searchQuery]);
@@ -82,9 +98,9 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
       setUploadFiles([]);
       setUploadNotice({
         type: "success",
-        text: `Saved ${res.extracted_players.length} player(s): ${res.created_count} added, ${res.updated_count} updated. Total squad: ${res.squad_total}.`,
+        text: `Extracted ${res.extracted_players.length} player(s): ${res.created_count} added, ${res.updated_count} updated. Total squad: ${res.squad_total}.`,
       });
-      await loadSquad(activePosition, searchQuery);
+      await loadSquad(activePosition, searchQuery, supersubOnly);
     } catch (err) {
       setUploadNotice({
         type: "error",
@@ -92,6 +108,51 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
       });
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function handleRefreshPhotos() {
+    if (refreshingPhotos || totalCount === 0) return;
+    setRefreshingPhotos(true);
+    setUploadNotice(null);
+    try {
+      const res = await refreshSquadImages();
+      if (res.checked_count === 0) {
+        setUploadNotice({
+          type: "success",
+          text: "All saved players already have portrait photos.",
+        });
+      } else {
+        setUploadNotice({
+          type: "success",
+          text: `Updated ${res.updated_count} of ${res.checked_count} missing player photo(s) from TheSportsDB.`,
+        });
+      }
+      await loadSquad(activePosition, searchQuery, supersubOnly);
+    } catch (err) {
+      setUploadNotice({
+        type: "error",
+        text: err.message || "Could not refresh player photos.",
+      });
+    } finally {
+      setRefreshingPhotos(false);
+    }
+  }
+
+  async function handleQuickUpdate(playerId, updates) {
+    setUpdatingId(playerId);
+    try {
+      const updated = await quickUpdatePlayer(playerId, updates);
+      setPlayers((prev) => prev.map((p) => (p.id === playerId ? updated : p)));
+      await loadSquad(activePosition, searchQuery, supersubOnly);
+    } catch (err) {
+      setUploadNotice({
+        type: "error",
+        text: err.message || "Could not update player.",
+      });
+      throw err;
+    } finally {
+      setUpdatingId(null);
     }
   }
 
@@ -104,7 +165,7 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
         type: "success",
         text: `Removed ${res.deleted_name}. Remaining squad size: ${res.remaining_total}.`,
       });
-      await loadSquad(activePosition, searchQuery);
+      await loadSquad(activePosition, searchQuery, supersubOnly);
     } catch (err) {
       setUploadNotice({
         type: "error",
@@ -133,6 +194,11 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
       return;
     }
 
+    const skills = manualForm.skillsText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
     setManualSaving(true);
     try {
       const saved = await upsertManualPlayer({
@@ -140,6 +206,8 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
         overall_rating: parsedRating,
         primary_position: manualForm.primary_position,
         playstyle: manualForm.playstyle.trim(),
+        skills,
+        is_supersub: manualForm.is_supersub,
         key_strengths: manualForm.key_strengths.trim(),
       });
       setManualOpen(false);
@@ -148,12 +216,20 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
         type: "success",
         text: `Saved ${saved.name} (${saved.primary_position}, OVR ${saved.overall_rating}) to your squad.`,
       });
-      await loadSquad(activePosition, searchQuery);
+      await loadSquad(activePosition, searchQuery, supersubOnly);
     } catch (err) {
       setManualError(err.message || "Could not save player.");
     } finally {
       setManualSaving(false);
     }
+  }
+
+  function appendCapturedFiles(incoming) {
+    setUploadFiles((prev) => [...prev, ...incoming].slice(0, 10));
+    setUploadNotice({
+      type: "success",
+      text: `Added ${incoming.length} live capture frame(s). Click Extract Players to run OCR.`,
+    });
   }
 
   const remainingForXI = Math.max(0, 11 - totalCount);
@@ -164,6 +240,12 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
 
   return (
     <div className="space-y-5">
+      <datalist id="efootball-playstyles">
+        {COMMON_PLAYSTYLES.map((style) => (
+          <option key={style} value={style} />
+        ))}
+      </datalist>
+
       {/* Page Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -171,11 +253,20 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
             My Squad
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Import eFootball My Team screenshots to build and sync your personal player database.
+            High-sharpness eFootball OCR extraction, player skills, and 1-click Super-sub tagging.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setLiveCaptureOpen(true)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink shadow-card transition-colors hover:bg-muted"
+          >
+            <Camera className="h-4 w-4 text-accent" aria-hidden="true" />
+            <span>Live Capture</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -200,65 +291,74 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
         </div>
       </div>
 
-      {/* Clean Squad Composition Metric Strip (FWD / MID / DEF / GK) */}
+      {/* Squad Composition Metric Strip */}
       <section
         aria-label="Squad positional composition"
-        className="panel grid grid-cols-2 divide-y divide-line overflow-hidden sm:grid-cols-5 sm:divide-x sm:divide-y-0"
+        className="panel grid grid-cols-2 divide-y divide-line overflow-hidden sm:grid-cols-6 sm:divide-x sm:divide-y-0"
       >
-        <div className="col-span-2 flex flex-col justify-between px-6 py-5 sm:col-span-1">
+        <div className="col-span-2 flex flex-col justify-between px-5 py-4 sm:col-span-1">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-ink-muted">Total Squad</p>
             <span className="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent">
               {remainingForXI > 0 ? `Need ${remainingForXI}` : "XI Ready"}
             </span>
           </div>
-          <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-ink tabular-nums">
+          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
             {totalCount}
           </p>
         </div>
-        <div className="flex flex-col justify-between px-6 py-5">
+        <div className="flex flex-col justify-between px-5 py-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-ink-muted">Super-subs</p>
+            <Zap className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+          </div>
+          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
+            {supersubCount}
+          </p>
+        </div>
+        <div className="flex flex-col justify-between px-5 py-4">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-ink-muted">Forwards</p>
             <span className="font-mono text-[11px] font-semibold text-ink-muted">FWD</span>
           </div>
-          <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-ink tabular-nums">
+          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
             {fwdCount}
           </p>
         </div>
-        <div className="flex flex-col justify-between px-6 py-5">
+        <div className="flex flex-col justify-between px-5 py-4">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-ink-muted">Midfield</p>
             <span className="font-mono text-[11px] font-semibold text-ink-muted">MID</span>
           </div>
-          <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-ink tabular-nums">
+          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
             {midCount}
           </p>
         </div>
-        <div className="flex flex-col justify-between px-6 py-5">
+        <div className="flex flex-col justify-between px-5 py-4">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-ink-muted">Defenders</p>
             <span className="font-mono text-[11px] font-semibold text-ink-muted">DEF</span>
           </div>
-          <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-ink tabular-nums">
+          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
             {defCount}
           </p>
         </div>
-        <div className="flex flex-col justify-between px-6 py-5">
+        <div className="flex flex-col justify-between px-5 py-4">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-ink-muted">Keepers</p>
             <span className="font-mono text-[11px] font-semibold text-ink-muted">GK</span>
           </div>
-          <p className="mt-2 font-mono text-3xl font-semibold tracking-tight text-ink tabular-nums">
+          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
             {gkCount}
           </p>
         </div>
       </section>
 
-      {/* Clean Screenshot Import Panel */}
+      {/* Screenshot & Live Capture Import Panel */}
       <section aria-label="Import squad screenshots" className="panel space-y-4 p-6">
         <UploadDropzone
-          label="My Team Screenshots"
-          helperText="Upload 1 to 10 screenshots from eFootball My Team. Matching player names update in place without duplicates."
+          label="My Team / Game Plan Screenshots"
+          helperText="Upload 1 to 10 screenshots or use Live Capture. Pillow sharpens text edges before Gemini reads accented names and skills."
           files={uploadFiles}
           onFilesChange={setUploadFiles}
           maxFiles={10}
@@ -267,9 +367,16 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
         />
 
         <div className="flex flex-col items-start justify-between gap-3 border-t border-line pt-4 sm:flex-row sm:items-center">
-          <p className="text-xs text-ink-muted">
-            Full Xiaomi Pad 7, phone, or desktop screenshots are supported directly.
-          </p>
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => setLiveCaptureOpen(true)}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-line bg-muted/60 px-4 text-xs font-semibold text-ink transition-colors hover:bg-muted"
+          >
+            <Camera className="h-4 w-4 text-accent" aria-hidden="true" />
+            <span>Snap via Camera / PC Screen</span>
+          </button>
+
           <button
             type="button"
             disabled={uploadFiles.length === 0 || uploading}
@@ -277,7 +384,7 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
             className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-hover disabled:border disabled:border-line disabled:bg-muted disabled:text-ink-muted sm:w-auto"
           >
             <Upload className="h-4 w-4" aria-hidden="true" />
-            <span>{uploading ? "Extracting Players..." : "Extract Players"}</span>
+            <span>{uploading ? "Running Precision OCR..." : "Extract Players"}</span>
           </button>
         </div>
 
@@ -298,7 +405,7 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
         )}
       </section>
 
-      {/* Segmented Position Filter + Search */}
+      {/* Segmented Position + Super-sub Filter + Search */}
       <section aria-label="Filter squad players" className="space-y-3 pt-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -306,6 +413,35 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
             <span className="rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-ink-muted tabular-nums">
               {players.length} / {totalCount}
             </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={refreshingPhotos || totalCount === 0}
+              onClick={handleRefreshPhotos}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition-colors hover:bg-muted disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-accent ${refreshingPhotos ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              <span>{refreshingPhotos ? "Refreshing..." : "Refresh Photos"}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={supersubOnly}
+              onClick={() => setSupersubOnly((prev) => !prev)}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                supersubOnly
+                  ? "border-accent-line bg-accent-soft text-accent"
+                  : "border-line bg-surface text-ink-muted hover:bg-muted hover:text-ink"
+              }`}
+            >
+              <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Super-subs Only ({supersubCount})</span>
+            </button>
           </div>
         </div>
 
@@ -324,7 +460,7 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => setActivePosition(pos)}
-                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-[44px] min-w-[48px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
                     isSelected
                       ? "bg-surface font-semibold text-ink shadow-card"
                       : "text-ink-muted hover:text-ink"
@@ -339,7 +475,7 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
 
           <div className="relative w-full shrink-0 lg:w-64">
             <label htmlFor="squad-search-input" className="sr-only">
-              Search squad by player name or playstyle
+              Search squad by player name, playstyle, or skill
             </label>
             <Search
               className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
@@ -350,7 +486,7 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name or playstyle..."
+              placeholder="Search name, style, skill..."
               className="min-h-[44px] w-full rounded-xl border border-line bg-surface pl-10 pr-3.5 text-sm text-ink placeholder:text-ink-muted shadow-card focus:border-accent"
             />
           </div>
@@ -361,9 +497,9 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
       {loading ? (
         <div role="status" aria-live="polite" className="space-y-3">
           <p className="text-sm text-ink-muted">Loading squad database...</p>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {[0, 1, 2, 3].map((slot) => (
-              <div key={slot} className="panel h-44 p-6" />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map((slot) => (
+              <div key={slot} className="panel h-40 p-4" />
             ))}
           </div>
         </div>
@@ -383,8 +519,8 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
           </div>
           <button
             type="button"
-            onClick={() => loadSquad(activePosition, searchQuery)}
-            className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink hover:bg-muted"
+            onClick={() => loadSquad(activePosition, searchQuery, supersubOnly)}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink hover:bg-muted"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Retry Connection</span>
@@ -395,14 +531,14 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
           <div>
             <h2 className="text-sm font-semibold text-ink">No players saved yet</h2>
             <p className="mt-1 max-w-xl text-xs leading-relaxed text-ink-muted">
-              Your local SQLite roster is empty. Upload eFootball My Team screenshots above or add
-              players manually to build your starting pool.
+              Your local SQLite roster is empty. Upload eFootball My Team screenshots, use Live
+              Capture, or add players manually to build your starting pool.
             </p>
           </div>
           <button
             type="button"
             onClick={() => setManualOpen(true)}
-            className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl border border-line bg-muted px-4 text-xs font-semibold text-ink transition-colors hover:bg-muted-hover"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border border-line bg-muted px-4 text-xs font-semibold text-ink transition-colors hover:bg-muted-hover"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Add First Player Manually</span>
@@ -413,34 +549,44 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
           <div>
             <h2 className="text-sm font-semibold text-ink">No players match the current filter</h2>
             <p className="mt-1 text-xs text-ink-muted">
-              You have {totalCount} saved players, but none match position{" "}
-              <span className="font-mono font-semibold text-ink">{activePosition}</span>
-              {searchQuery.trim() ? ` and search "${searchQuery.trim()}"` : ""}.
+              Adjust your position, Super-sub, or search filter to view all {totalCount} saved
+              players.
             </p>
           </div>
           <button
             type="button"
             onClick={() => {
               setActivePosition("ALL");
+              setSupersubOnly(false);
               setSearchQuery("");
             }}
-            className="inline-flex min-h-[42px] shrink-0 items-center rounded-xl border border-line bg-muted px-4 text-xs font-semibold text-ink transition-colors hover:bg-muted-hover"
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-xl border border-line bg-muted px-4 text-xs font-semibold text-ink transition-colors hover:bg-muted-hover"
           >
             Reset Filters
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {players.map((player) => (
             <PlayerCard
               key={player.id}
               player={player}
+              onQuickUpdate={handleQuickUpdate}
               onDelete={handleDelete}
               isDeleting={deletingId === player.id}
+              isUpdating={updatingId === player.id}
             />
           ))}
         </div>
       )}
+
+      {/* Live Capture Modal */}
+      <LiveCaptureModal
+        open={liveCaptureOpen}
+        onClose={() => setLiveCaptureOpen(false)}
+        onCaptureFiles={appendCapturedFiles}
+        targetLabel="My Squad Screenshots"
+      />
 
       {/* Manual Player Upsert Modal */}
       {manualOpen && (
@@ -467,7 +613,7 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
                 type="button"
                 onClick={() => setManualOpen(false)}
                 aria-label="Close add player dialog"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-muted hover:text-ink"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-ink-muted hover:bg-muted hover:text-ink"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -493,7 +639,7 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
                   required
                   value={manualForm.name}
                   onChange={(e) => setManualForm({ ...manualForm, name: e.target.value })}
-                  placeholder="Player name as shown in eFootball"
+                  placeholder="e.g. K. Mbappé, L. Modrić"
                   className="mt-1.5 min-h-[44px] w-full rounded-xl border border-line bg-muted/60 px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
                 />
               </div>
@@ -552,12 +698,33 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
                   placeholder="e.g. Anchor Man, Build Up, Goal Poacher"
                   className="mt-1.5 min-h-[44px] w-full rounded-xl border border-line bg-muted/60 px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
                 />
-                <datalist id="efootball-playstyles">
-                  {COMMON_PLAYSTYLES.map((style) => (
-                    <option key={style} value={style} />
-                  ))}
-                </datalist>
               </div>
+
+              <div>
+                <label htmlFor="player-skills" className="block text-xs font-medium text-ink">
+                  Player Skills (comma-separated, optional)
+                </label>
+                <input
+                  id="player-skills"
+                  type="text"
+                  value={manualForm.skillsText}
+                  onChange={(e) => setManualForm({ ...manualForm, skillsText: e.target.value })}
+                  placeholder="Double Touch, Through Passing, First-time Shot"
+                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-line bg-muted/60 px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
+                />
+              </div>
+
+              <label className="flex min-h-[44px] items-center gap-3 rounded-xl border border-line bg-muted/50 px-3.5 py-2 text-xs font-semibold text-ink">
+                <input
+                  type="checkbox"
+                  checked={manualForm.is_supersub}
+                  onChange={(e) =>
+                    setManualForm({ ...manualForm, is_supersub: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#15803D]"
+                />
+                <span>Tag as Super-sub second-half impact weapon</span>
+              </label>
 
               <div>
                 <label htmlFor="player-strengths" className="block text-xs font-medium text-ink">

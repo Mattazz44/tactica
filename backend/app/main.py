@@ -70,6 +70,8 @@ def health_check(db: Session = Depends(get_db)) -> dict[str, object]:
         "status": "ok",
         "gemini_configured": settings.is_gemini_configured,
         "gemini_model": settings.gemini_model,
+        "gemini_fallback_models": list(settings.gemini_fallback_models),
+        "google_search_configured": settings.is_google_search_configured,
         "squad_count": squad_count,
     }
 

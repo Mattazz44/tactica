@@ -1,3 +1,4 @@
+import asyncio
 from collections import defaultdict
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import select
@@ -179,7 +180,8 @@ async def analyze_match(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        analysis = analyze_match_with_squad(
+        analysis = await asyncio.to_thread(
+            analyze_match_with_squad,
             match_stats_images=prepared_stats,
             gameplay_images=prepared_gameplay,
             squad_players=squad_players,
@@ -225,7 +227,8 @@ async def quick_scout_pre_match(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        analysis = quick_scout_opponent_with_squad(
+        analysis = await asyncio.to_thread(
+            quick_scout_opponent_with_squad,
             opponent_image=prepared_img,
             squad_players=squad_players,
             notes=notes,
