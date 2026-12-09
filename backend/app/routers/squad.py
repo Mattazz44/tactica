@@ -1,0 +1,289 @@
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import Player
+from app.schemas import (
+    PlayerDeleteResponse,
+    PlayerOut,
+    PlayerQuickUpdateRequest,
+    PlayerUpsertRequest,
+    SquadListResponse,
+    SquadUploadResponse,
+    VALID_POSITIONS,
+)
+from app.services.gemini_service import (
+    GeminiAnalysisError,
+    GeminiConfigurationError,
+    ImageValidationError,
+    NoPlayersDetectedError,
+    extract_squad_from_images,
+    normalize_name,
+    normalize_skills_and_supersub,
+    validate_and_prepare_image,
+)
+
+router = APIRouter(prefix="/api/squad", tags=["squad"])
+
+
+def upsert_player_record(
+    db: Session,
+    name: str,
+    overall_rating: int,
+    primary_position: str,
+    playstyle: str,
+    key_strengths: str,
+    skills: list[str] | None = None,
+    is_supersub: bool = False,
+    preserve_existing_supersub: bool = False,
+) -> tuple[Player, bool]:
+    norm = normalize_name(name)
+    if not norm:
+        raise HTTPException(status_code=400, detail="Player name must contain alphanumeric characters.")
+
+    existing = db.execute(select(Player).where(Player.normalized_name == norm)).scalar_one_or_none()
+    if existing:
+        merged_super = (bool(existing.is_supersub) or is_supersub) if preserve_existing_supersub else is_supersub
+        raw_skills = list(skills or [])
+        if preserve_existing_supersub and not raw_skills:
+            raw_skills = existing.skills
+        norm_skills, final_super = normalize_skills_and_supersub(raw_skills, merged_super)
+
+        existing.name = name.strip()
+        existing.overall_rating = overall_rating
+        existing.primary_position = primary_position
+        existing.playstyle = playstyle.strip()
+        existing.key_strengths = key_strengths.strip()
+        existing.skills = norm_skills
+        existing.is_supersub = final_super
+        db.flush()
+        return existing, False
+
+    norm_skills, final_super = normalize_skills_and_supersub(skills, is_supersub)
+    player = Player(
+        name=name.strip(),
+        normalized_name=norm,
+        overall_rating=overall_rating,
+        primary_position=primary_position,
+        playstyle=playstyle.strip(),
+        key_strengths=key_strengths.strip(),
+        is_supersub=final_super,
+    )
+    player.skills = norm_skills
+    db.add(player)
+    db.flush()
+    return player, True
+
+
+@router.post("/upload", response_model=SquadUploadResponse, status_code=status.HTTP_200_OK)
+async def upload_squad_screenshots(
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+) -> SquadUploadResponse:
+    if not files:
+        raise HTTPException(status_code=400, detail="Upload at least one squad screenshot.")
+    if len(files) > 10:
+        raise HTTPException(status_code=400, detail="Upload at most 10 squad screenshots per batch.")
+
+    prepared_images = []
+    for upload in files:
+        raw_bytes = await upload.read()
+        try:
+            prepared_images.append(
+                validate_and_prepare_image(
+                    upload.filename or "screenshot.png",
+                    upload.content_type,
+                    raw_bytes,
+                    enhance_ocr=True,
+                )
+            )
+        except ImageValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        extracted = extract_squad_from_images(prepared_images)
+    except GeminiConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except NoPlayersDetectedError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except GeminiAnalysisError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    created_count = 0
+    updated_count = 0
+    saved_players: list[Player] = []
+
+    for item in extracted:
+        record, was_created = upsert_player_record(
+            db=db,
+            name=item.name,
+            overall_rating=item.overall_rating,
+            primary_position=item.primary_position,
+            playstyle=item.playstyle,
+            key_strengths=item.key_strengths,
+            skills=item.skills,
+            is_supersub=item.is_supersub,
+            preserve_existing_supersub=True,
+        )
+        if was_created:
+            created_count += 1
+        else:
+            updated_count += 1
+        saved_players.append(record)
+
+    db.commit()
+    for record in saved_players:
+        db.refresh(record)
+
+    squad_total = db.execute(select(func.count(Player.id))).scalar_one()
+
+    return SquadUploadResponse(
+        created_count=created_count,
+        updated_count=updated_count,
+        squad_total=squad_total,
+        extracted_players=[PlayerOut.model_validate(p) for p in saved_players],
+    )
+
+
+@router.post("", response_model=PlayerOut, status_code=status.HTTP_200_OK)
+def upsert_single_player(
+    payload: PlayerUpsertRequest,
+    db: Session = Depends(get_db),
+) -> PlayerOut:
+    record, _ = upsert_player_record(
+        db=db,
+        name=payload.name,
+        overall_rating=payload.overall_rating,
+        primary_position=payload.primary_position,
+        playstyle=payload.playstyle,
+        key_strengths=payload.key_strengths,
+        skills=payload.skills,
+        is_supersub=payload.is_supersub,
+        preserve_existing_supersub=False,
+    )
+    db.commit()
+    db.refresh(record)
+    return PlayerOut.model_validate(record)
+
+
+@router.patch("/{player_id}", response_model=PlayerOut)
+def quick_update_player(
+    player_id: int,
+    payload: PlayerQuickUpdateRequest,
+    db: Session = Depends(get_db),
+) -> PlayerOut:
+    player = db.get(Player, player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail=f"Player with id {player_id} was not found.")
+
+    if payload.name is not None:
+        clean_name = payload.name.strip()
+        new_norm = normalize_name(clean_name)
+        if not new_norm:
+            raise HTTPException(status_code=400, detail="Player name cannot be empty.")
+        conflict = db.execute(
+            select(Player).where(Player.normalized_name == new_norm, Player.id != player_id)
+        ).scalar_one_or_none()
+        if conflict is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Another player named '{conflict.name}' already exists in your squad.",
+            )
+        player.name = clean_name
+        player.normalized_name = new_norm
+
+    if payload.overall_rating is not None:
+        player.overall_rating = payload.overall_rating
+    if payload.primary_position is not None:
+        player.primary_position = payload.primary_position
+    if payload.playstyle is not None:
+        player.playstyle = payload.playstyle.strip()
+    if payload.key_strengths is not None:
+        player.key_strengths = payload.key_strengths.strip()
+
+    if payload.skills is not None or payload.is_supersub is not None:
+        base_skills = payload.skills if payload.skills is not None else player.skills
+        if payload.is_supersub is False:
+            base_skills = [s for s in base_skills if s.lower() != "super-sub"]
+        target_super = payload.is_supersub if payload.is_supersub is not None else bool(player.is_supersub)
+        norm_skills, final_super = normalize_skills_and_supersub(base_skills, target_super)
+        player.skills = norm_skills
+        player.is_supersub = final_super
+
+    db.commit()
+    db.refresh(player)
+    return PlayerOut.model_validate(player)
+
+
+@router.get("", response_model=SquadListResponse)
+def list_squad_players(
+    position: str | None = Query(default=None, description="Filter by primary position (e.g. CF, DMF, CB)."),
+    search: str | None = Query(default=None, description="Optional search across name, playstyle, or skills."),
+    supersub_only: bool = Query(default=False, description="Filter to players tagged as Super-sub."),
+    db: Session = Depends(get_db),
+) -> SquadListResponse:
+    all_players = db.execute(
+        select(Player).order_by(Player.overall_rating.desc(), Player.name.asc())
+    ).scalars().all()
+
+    position_counts = {pos: 0 for pos in VALID_POSITIONS}
+    supersub_count = 0
+    for player in all_players:
+        if player.primary_position in position_counts:
+            position_counts[player.primary_position] += 1
+        if player.is_supersub:
+            supersub_count += 1
+
+    filtered = list(all_players)
+    if supersub_only:
+        filtered = [p for p in filtered if p.is_supersub]
+
+    if position and position.upper() != "ALL":
+        pos_upper = position.upper()
+        if pos_upper not in VALID_POSITIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported position '{position}'. Valid positions: {', '.join(VALID_POSITIONS)}.",
+            )
+        filtered = [p for p in filtered if p.primary_position == pos_upper]
+
+    if search and search.strip():
+        needle = search.strip().lower()
+        filtered = [
+            p
+            for p in filtered
+            if needle in p.name.lower()
+            or needle in p.playstyle.lower()
+            or needle in p.key_strengths.lower()
+            or any(needle in s.lower() for s in p.skills)
+        ]
+
+    return SquadListResponse(
+        total=len(all_players),
+        filtered_count=len(filtered),
+        supersub_count=supersub_count,
+        position_counts=position_counts,
+        players=[PlayerOut.model_validate(p) for p in filtered],
+    )
+
+
+@router.delete("/{player_id}", response_model=PlayerDeleteResponse)
+def delete_squad_player(
+    player_id: int,
+    db: Session = Depends(get_db),
+) -> PlayerDeleteResponse:
+    player = db.get(Player, player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail=f"Player with id {player_id} was not found.")
+
+    deleted_name = player.name
+    db.delete(player)
+    db.commit()
+
+    remaining_total = db.execute(select(func.count(Player.id))).scalar_one()
+    return PlayerDeleteResponse(
+        deleted_id=player_id,
+        deleted_name=deleted_name,
+        remaining_total=remaining_total,
+    )
