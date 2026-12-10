@@ -194,6 +194,7 @@ def generate_content_with_fallback(
             try:
                 response = client.models.generate_content(
                     model=model_name,
+                    # pyrefly: ignore[bad-argument-type]
                     contents=contents,
                     config=config,
                 )

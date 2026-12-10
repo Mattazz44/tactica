@@ -51,34 +51,34 @@ export const COMMON_SKILLS = [
 
 // Vertical pitch coordinates: x (left 0 -> right 100), y (attack top 0 -> GK bottom 100).
 const SLOT_COORDS = {
-  GK: { x: 50, y: 91 },
-  LB: { x: 14, y: 66 },
-  LWB: { x: 13, y: 58 },
+  GK: { x: 50, y: 89 },
+  LB: { x: 13, y: 69 },
+  LWB: { x: 13, y: 56 },
   LCB: { x: 34, y: 73 },
-  CCB: { x: 50, y: 74 },
-  CB: { x: 50, y: 73 },
+  CCB: { x: 50, y: 72 },
+  CB: { x: 50, y: 72 },
   RCB: { x: 66, y: 73 },
-  RB: { x: 86, y: 66 },
-  RWB: { x: 87, y: 58 },
-  LDMF: { x: 35, y: 52 },
-  DMF: { x: 50, y: 53 },
-  RDMF: { x: 65, y: 52 },
-  LMF: { x: 15, y: 44 },
-  LCMF: { x: 32, y: 45 },
-  CMF: { x: 50, y: 45 },
-  RCMF: { x: 68, y: 45 },
-  RMF: { x: 85, y: 44 },
-  LAMF: { x: 30, y: 34 },
-  AMF: { x: 50, y: 34 },
-  RAMF: { x: 70, y: 34 },
-  LWF: { x: 18, y: 21 },
-  RWF: { x: 82, y: 21 },
-  LSS: { x: 34, y: 23 },
+  RB: { x: 87, y: 69 },
+  RWB: { x: 87, y: 56 },
+  LDMF: { x: 34, y: 55 },
+  DMF: { x: 50, y: 56 },
+  RDMF: { x: 66, y: 55 },
+  LMF: { x: 14, y: 44 },
+  LCMF: { x: 33, y: 42 },
+  CMF: { x: 50, y: 44 },
+  RCMF: { x: 67, y: 42 },
+  RMF: { x: 86, y: 44 },
+  LAMF: { x: 33, y: 38 },
+  AMF: { x: 50, y: 36 },
+  RAMF: { x: 67, y: 38 },
+  LWF: { x: 17, y: 20 },
+  RWF: { x: 83, y: 20 },
+  LSS: { x: 33, y: 23 },
   SS: { x: 50, y: 23 },
-  RSS: { x: 66, y: 23 },
-  LCF: { x: 36, y: 12 },
+  RSS: { x: 67, y: 23 },
+  LCF: { x: 35, y: 14 },
   CF: { x: 50, y: 12 },
-  RCF: { x: 64, y: 12 },
+  RCF: { x: 65, y: 14 },
 };
 
 const DUPLICATE_SPREADS = {
@@ -88,27 +88,27 @@ const DUPLICATE_SPREADS = {
     { x: 50, y: 75 },
   ],
   DMF: [
-    { x: 35, y: 52 },
-    { x: 65, y: 52 },
+    { x: 34, y: 55 },
+    { x: 66, y: 55 },
   ],
   CMF: [
-    { x: 32, y: 45 },
-    { x: 68, y: 45 },
-    { x: 50, y: 47 },
+    { x: 33, y: 42 },
+    { x: 67, y: 42 },
+    { x: 50, y: 54 },
   ],
   AMF: [
-    { x: 32, y: 34 },
-    { x: 68, y: 34 },
-    { x: 50, y: 35 },
+    { x: 33, y: 38 },
+    { x: 67, y: 38 },
+    { x: 50, y: 34 },
   ],
   CF: [
-    { x: 36, y: 12 },
-    { x: 64, y: 12 },
+    { x: 35, y: 14 },
+    { x: 65, y: 14 },
     { x: 50, y: 11 },
   ],
   SS: [
-    { x: 34, y: 23 },
-    { x: 66, y: 23 },
+    { x: 33, y: 23 },
+    { x: 67, y: 23 },
   ],
 };
 
@@ -145,21 +145,51 @@ export function canonicalSlot(rawSlot) {
   return "CMF";
 }
 
+const CENTRAL_MID_SLOTS = new Set([
+  "DMF",
+  "LDMF",
+  "RDMF",
+  "CMF",
+  "LCMF",
+  "RCMF",
+  "AMF",
+  "LAMF",
+  "RAMF",
+]);
+
 function separateOverlaps(nodes) {
+  const MIN_DIST = 16;
   const result = nodes.map((n) => ({ ...n }));
-  for (let pass = 0; pass < 4; pass += 1) {
+  for (let pass = 0; pass < 10; pass += 1) {
+    let moved = false;
     for (let i = 0; i < result.length; i += 1) {
       for (let j = i + 1; j < result.length; j += 1) {
         const dx = result[j].vx - result[i].vx;
         const dy = result[j].vy - result[i].vy;
         const dist = Math.hypot(dx, dy);
-        if (dist < 13) {
-          const pushX = dist < 0.1 ? 8 : (dx / dist) * 6;
-          result[i].vx = Math.max(12, Math.min(88, result[i].vx - pushX));
-          result[j].vx = Math.max(12, Math.min(88, result[j].vx + pushX));
+        if (dist < MIN_DIST) {
+          moved = true;
+          const overlap = (MIN_DIST - dist) / 2 + 0.6;
+          if (Math.abs(dx) < 2.5) {
+            // Break vertical central stacks horizontally into a wide triangle
+            const spreadX = Math.max(overlap, 9);
+            result[i].vx = Math.max(12, Math.min(88, result[i].vx - spreadX));
+            result[j].vx = Math.max(12, Math.min(88, result[j].vx + spreadX));
+            const nudgeY = dy >= 0 ? 1.5 : -1.5;
+            result[i].vy = Math.max(10, Math.min(89, result[i].vy - nudgeY));
+            result[j].vy = Math.max(10, Math.min(89, result[j].vy + nudgeY));
+          } else {
+            const nx = dx / (dist || 1);
+            const ny = dy / (dist || 1);
+            result[i].vx = Math.max(12, Math.min(88, result[i].vx - nx * overlap));
+            result[j].vx = Math.max(12, Math.min(88, result[j].vx + nx * overlap));
+            result[i].vy = Math.max(10, Math.min(89, result[i].vy - ny * overlap));
+            result[j].vy = Math.max(10, Math.min(89, result[j].vy + ny * overlap));
+          }
         }
       }
     }
+    if (!moved) break;
   }
   return result;
 }
@@ -185,16 +215,16 @@ export function layoutStartingXI(startingXI, orientation = "vertical") {
       if (preset && preset[seenIndex]) {
         coord = preset[seenIndex];
       } else {
-        const offset = (seenIndex - (groupCount - 1) / 2) * 20;
-        coord = { x: Math.max(14, Math.min(86, coord.x + offset)), y: coord.y };
+        const offset = (seenIndex - (groupCount - 1) / 2) * 24;
+        coord = { x: Math.max(13, Math.min(87, coord.x + offset)), y: coord.y };
       }
     }
 
     if (slot === "CB" && groupCount === 3) {
       const threeBack = [
-        { x: 24, y: 73 },
-        { x: 50, y: 75 },
-        { x: 76, y: 73 },
+        { x: 22, y: 71 },
+        { x: 50, y: 72 },
+        { x: 78, y: 71 },
       ];
       coord = threeBack[seenIndex] || coord;
     }
@@ -202,11 +232,72 @@ export function layoutStartingXI(startingXI, orientation = "vertical") {
     return {
       key: `${player.player_name}-${index}`,
       index,
+      slot,
       player,
       vx: coord.x,
       vy: coord.y,
     };
   });
+
+  // Formation-aware central midfield triangle/pivot spread (prevents vertical stacks like DMF + CMF + AMF)
+  const centralMids = rawNodes.filter((n) => CENTRAL_MID_SLOTS.has(n.slot));
+  if (centralMids.length === 3) {
+    const dmfs = centralMids.filter((n) => n.slot.includes("DMF"));
+    const upperMids = centralMids.filter((n) => !n.slot.includes("DMF"));
+
+    if (dmfs.length === 1 && upperMids.length === 2) {
+      // Wide 4-3-3 / 3-5-2 triangle: 1 DMF bottom-center (50, 56), 2 CMF/AMF upper-left (33, 42) & upper-right (67, 42)
+      dmfs[0].vx = 50;
+      dmfs[0].vy = 56;
+      const leftFirst =
+        upperMids[0].slot.startsWith("R") || upperMids[1].slot.startsWith("L")
+          ? [upperMids[1], upperMids[0]]
+          : [upperMids[0], upperMids[1]];
+      leftFirst[0].vx = 33;
+      leftFirst[0].vy = 42;
+      leftFirst[1].vx = 67;
+      leftFirst[1].vy = 42;
+    } else if (dmfs.length === 2 && upperMids.length === 1) {
+      // 4-2-1-3 / 4-2-3-1 double pivot: 2 DMF (34, 55) & (66, 55), 1 AMF/CMF top-center (50, 36)
+      dmfs[0].vx = 34;
+      dmfs[0].vy = 55;
+      dmfs[1].vx = 66;
+      dmfs[1].vy = 55;
+      upperMids[0].vx = 50;
+      upperMids[0].vy = 36;
+    } else {
+      // Generic 3-mid triangle (e.g., 2 CMF + 1 AMF or 3 CMF)
+      const amf = centralMids.find((n) => n.slot.includes("AMF"));
+      if (amf) {
+        const others = centralMids.filter((n) => n !== amf);
+        amf.vx = 50;
+        amf.vy = 36;
+        others[0].vx = 33;
+        others[0].vy = 53;
+        others[1].vx = 67;
+        others[1].vy = 53;
+      } else {
+        centralMids[0].vx = 50;
+        centralMids[0].vy = 56;
+        centralMids[1].vx = 33;
+        centralMids[1].vy = 42;
+        centralMids[2].vx = 67;
+        centralMids[2].vy = 42;
+      }
+    }
+  } else if (centralMids.length === 2) {
+    // 4-4-2 / 4-2-2-2 central pair spaced >= 28% apart horizontally
+    const dmfOnly = centralMids.every((n) => n.slot.includes("DMF"));
+    const yPos = dmfOnly ? 55 : 48;
+    const leftFirst =
+      centralMids[0].slot.startsWith("R") || centralMids[1].slot.startsWith("L")
+        ? [centralMids[1], centralMids[0]]
+        : [centralMids[0], centralMids[1]];
+    leftFirst[0].vx = 35;
+    leftFirst[0].vy = yPos;
+    leftFirst[1].vx = 65;
+    leftFirst[1].vy = yPos;
+  }
 
   return separateOverlaps(rawNodes).map((node) => {
     if (orientation === "horizontal") {
@@ -227,12 +318,16 @@ export function layoutStartingXI(startingXI, orientation = "vertical") {
 export function getShortPlayerName(fullName) {
   const parts = String(fullName || "").trim().split(/\s+/);
   if (parts.length <= 1) return parts[0] || "";
-  if (parts[0].endsWith(".") || parts[0].length <= 2) {
+  if (parts[0].endsWith(".") || parts[0].length === 1) {
     return parts.slice(1).join(" ");
   }
   const last = parts[parts.length - 1];
+  const prev = parts[parts.length - 2];
   if (/^(jr\.?|sr\.?|ii|iii|iv)$/i.test(last) && parts.length >= 2) {
-    return `${parts[parts.length - 2]} ${last}`;
+    return `${prev} ${last}`;
+  }
+  if (/^(van|von|de|del|della|di|da|dos|el|al|st\.?)$/i.test(prev)) {
+    return `${prev} ${last}`;
   }
   return last;
 }
@@ -374,4 +469,299 @@ export function evaluateLineSynergy(startingXI = []) {
   }
 
   return [defResult, midResult, attResult];
+}
+
+export function evaluatePlaystyleSynergy(startingXI = [], teamPlaystyle = "Long Ball Counter") {
+  const byLine = {
+    Defense: [],
+    Midfield: [],
+    Attack: [],
+  };
+
+  for (const p of startingXI) {
+    const slot = canonicalSlot(p.position_slot);
+    const entry = {
+      slot,
+      name: p.player_name,
+      ovr: Number(p.overall_rating || 85),
+      style: String(p.playstyle || "").toLowerCase(),
+    };
+    if (["LB", "LWB", "LCB", "CCB", "CB", "RCB", "RB", "RWB", "GK"].includes(slot)) {
+      byLine.Defense.push(entry);
+    } else if (["LDMF", "DMF", "RDMF", "LMF", "LCMF", "CMF", "RCMF", "RMF"].includes(slot)) {
+      byLine.Midfield.push(entry);
+    } else {
+      byLine.Attack.push(entry);
+    }
+  }
+
+  const avgOvr = (arr) =>
+    arr.length ? arr.reduce((sum, p) => sum + p.ovr, 0) / arr.length : 86;
+
+  const hasStyle = (arr, kw) => arr.some((p) => p.style.includes(kw));
+  const countStyle = (arr, kw) => arr.filter((p) => p.style.includes(kw)).length;
+
+  const cbs = byLine.Defense.filter((d) => d.slot.includes("CB"));
+  const gk = byLine.Defense.find((d) => d.slot === "GK");
+  const fullbacks = byLine.Defense.filter((d) => ["LB", "RB", "LWB", "RWB"].includes(d.slot));
+
+  const hasBuildUpCb = hasStyle(cbs, "build up");
+  const buildUpCount = countStyle(cbs, "build up");
+  const hasDestroyerCb = hasStyle(cbs, "destroyer");
+  const offFbCount = countStyle(fullbacks, "offensive full-back") + countStyle(fullbacks, "full-back finisher");
+  const hasDefFb = hasStyle(fullbacks, "defensive full-back");
+  const isOffGk = Boolean(gk && gk.style.includes("offensive goalkeeper"));
+  const isDefGk = Boolean(gk && gk.style.includes("defensive goalkeeper"));
+
+  const hasAnchorMan = hasStyle(byLine.Midfield, "anchor man");
+  const hasOrchestrator = hasStyle(byLine.Midfield, "orchestrator");
+  const hasBoxToBox = hasStyle(byLine.Midfield, "box-to-box");
+  const hasHoleMid = hasStyle(byLine.Midfield, "hole player");
+  const hasCreativeMid = hasStyle(byLine.Midfield, "creative playmaker");
+
+  const hasGoalPoacher = hasStyle(byLine.Attack, "goal poacher");
+  const hasFoxOrTarget =
+    hasStyle(byLine.Attack, "fox in the box") || hasStyle(byLine.Attack, "target man");
+  const hasWinger =
+    hasStyle(byLine.Attack, "prolific winger") ||
+    hasStyle(byLine.Attack, "roaming flank") ||
+    hasStyle(byLine.Attack, "cross specialist");
+  const hasLinkForward =
+    hasStyle(byLine.Attack, "deep-lying forward") ||
+    hasStyle(byLine.Attack, "creative playmaker") ||
+    hasStyle(byLine.Attack, "classic no. 10") ||
+    hasStyle(byLine.Attack, "roaming flank");
+
+  let def = { delta: 0, status: "balanced", statusText: "posisi pas" };
+  let mid = { delta: 0, status: "balanced", statusText: "posisi pas" };
+  let att = { delta: 0, status: "balanced", statusText: "posisi pas" };
+
+  if (teamPlaystyle === "Quick Counter") {
+    if (isOffGk && hasBuildUpCb && hasDefFb) {
+      def = { delta: 3, status: "optimal", statusText: "garis tinggi solid" };
+    } else if (offFbCount >= 2 && isDefGk) {
+      def = { delta: -5, status: "caution", statusText: "bek terlalu maju" };
+    } else if (!isOffGk) {
+      def = { delta: -3, status: "caution", statusText: "butuh sweeper GK" };
+    } else {
+      def = { delta: 0, status: "balanced", statusText: "garis tinggi aman" };
+    }
+
+    if (hasBoxToBox && (hasHoleMid || hasAnchorMan)) {
+      mid = { delta: 3, status: "optimal", statusText: "pressing agresif" };
+    } else if (hasHoleMid && hasAnchorMan) {
+      mid = { delta: -1, status: "balanced", statusText: "butuh box-to-box" };
+    } else {
+      mid = { delta: -4, status: "caution", statusText: "pressing kurang" };
+    }
+
+    if (hasGoalPoacher && (hasWinger || hasHoleMid)) {
+      att = { delta: 4, status: "optimal", statusText: "transisi kilat" };
+    } else {
+      att = { delta: -4, status: "caution", statusText: "butuh kecepatan" };
+    }
+  } else if (teamPlaystyle === "Possession Game") {
+    if (buildUpCount >= 2 || (hasBuildUpCb && isOffGk)) {
+      def = { delta: 3, status: "optimal", statusText: "build-up rapi" };
+    } else if (hasBuildUpCb && hasDestroyerCb) {
+      def = { delta: -2, status: "caution", statusText: "kurang build-up" };
+    } else {
+      def = { delta: -4, status: "caution", statusText: "kurang build-up" };
+    }
+
+    if ((hasCreativeMid || hasOrchestrator) && hasAnchorMan) {
+      mid = { delta: 4, status: "optimal", statusText: "kontrol tempo" };
+    } else if (hasCreativeMid || hasOrchestrator) {
+      mid = { delta: 1, status: "balanced", statusText: "sirkulasi baik" };
+    } else {
+      mid = { delta: -4, status: "caution", statusText: "kurang pengatur" };
+    }
+
+    if (hasLinkForward && (hasCreativeMid || hasHoleMid) && !hasGoalPoacher) {
+      att = { delta: 3, status: "optimal", statusText: "link-up tajam" };
+    } else if (hasLinkForward) {
+      att = { delta: -2, status: "balanced", statusText: "kurang link-up" };
+    } else {
+      att = { delta: -5, status: "caution", statusText: "terlalu vertikal" };
+    }
+  } else if (teamPlaystyle === "Out Wide") {
+    if (offFbCount >= 2) {
+      def = { delta: 3, status: "optimal", statusText: "overlap sayap kuat" };
+    } else if (offFbCount === 1) {
+      def = { delta: 1, status: "balanced", statusText: "overlap seimbang" };
+    } else {
+      def = { delta: -4, status: "caution", statusText: "kurang overlap" };
+    }
+
+    if ((hasCreativeMid || hasOrchestrator) && hasAnchorMan) {
+      mid = { delta: 2, status: "optimal", statusText: "umpan diagonal pas" };
+    } else {
+      mid = { delta: -1, status: "balanced", statusText: "butuh pengumpan" };
+    }
+
+    if (hasFoxOrTarget && hasWinger) {
+      att = { delta: 4, status: "optimal", statusText: "target umpan ideal" };
+    } else if (hasWinger) {
+      att = { delta: -4, status: "caution", statusText: "butuh target umpan" };
+    } else {
+      att = { delta: -6, status: "caution", statusText: "kurang winger" };
+    }
+  } else if (teamPlaystyle === "Long Ball") {
+    if (hasBuildUpCb) {
+      def = { delta: 1, status: "balanced", statusText: "umpan jauh aman" };
+    } else {
+      def = { delta: -3, status: "caution", statusText: "kurang build-up" };
+    }
+
+    if (hasBoxToBox || (hasHoleMid && hasAnchorMan)) {
+      mid = { delta: hasBoxToBox ? 3 : -2, status: hasBoxToBox ? "optimal" : "caution", statusText: hasBoxToBox ? "bola kedua kuat" : "butuh bola kedua" };
+    } else {
+      mid = { delta: -4, status: "caution", statusText: "rawan bola kedua" };
+    }
+
+    if (hasFoxOrTarget) {
+      att = { delta: 3, status: "optimal", statusText: "target udara kuat" };
+    } else if (hasGoalPoacher) {
+      att = { delta: -5, status: "caution", statusText: "butuh target udara" };
+    } else {
+      att = { delta: -6, status: "caution", statusText: "butuh target man" };
+    }
+  } else {
+    // Default: Long Ball Counter
+    if (hasBuildUpCb && hasDestroyerCb) {
+      def = { delta: 2, status: "optimal", statusText: "posisi pas" };
+    } else if (!hasBuildUpCb) {
+      def = { delta: -4, status: "caution", statusText: "kurang build-up" };
+    } else {
+      def = { delta: 0, status: "balanced", statusText: "blok rendah aman" };
+    }
+
+    if (hasAnchorMan) {
+      mid = { delta: 2, status: "optimal", statusText: "posisi pas" };
+    } else {
+      mid = { delta: -4, status: "caution", statusText: "rawan transisi" };
+    }
+
+    if (hasGoalPoacher && hasWinger) {
+      att = { delta: 2, status: "optimal", statusText: "posisi pas" };
+    } else {
+      att = { delta: -3, status: "caution", statusText: "butuh kecepatan" };
+    }
+  }
+
+  const clamp = (n) => Math.max(66, Math.min(98, Math.round(n)));
+  return [
+    { line: "Defense", score: clamp(avgOvr(byLine.Defense) + def.delta), status: def.status, statusText: def.statusText },
+    { line: "Midfield", score: clamp(avgOvr(byLine.Midfield) + mid.delta), status: mid.status, statusText: mid.statusText },
+    { line: "Attack", score: clamp(avgOvr(byLine.Attack) + att.delta), status: att.status, statusText: att.statusText },
+  ];
+}
+
+export function deriveDynamicInstructions(startingXI = [], teamPlaystyle = "Long Ball Counter") {
+  if (!startingXI.length) return [];
+
+  const findBy = (predicate) => startingXI.find(predicate);
+  const bySlot = (slots) =>
+    startingXI.find((p) => slots.includes(canonicalSlot(p.position_slot)));
+
+  const fastestForward =
+    findBy((p) => String(p.playstyle || "").toLowerCase().includes("goal poacher")) ||
+    findBy((p) => String(p.playstyle || "").toLowerCase().includes("prolific winger")) ||
+    bySlot(["CF", "LCF", "RCF", "LWF", "RWF"]);
+
+  const targetStriker =
+    findBy((p) => {
+      const s = String(p.playstyle || "").toLowerCase();
+      return s.includes("fox in the box") || s.includes("target man");
+    }) || bySlot(["CF", "LCF", "RCF"]);
+
+  const holdingMid =
+    findBy((p) => String(p.playstyle || "").toLowerCase().includes("anchor man")) ||
+    bySlot(["DMF", "LDMF", "RDMF", "CMF", "LCMF", "RCMF"]);
+
+  const centralCreator =
+    findBy((p) => {
+      const s = String(p.playstyle || "").toLowerCase();
+      return s.includes("orchestrator") || s.includes("creative playmaker") || s.includes("anchor man");
+    }) || bySlot(["DMF", "LCMF", "RCMF", "CMF", "AMF"]);
+
+  const offensiveFullback =
+    findBy((p) => {
+      const slot = canonicalSlot(p.position_slot);
+      const s = String(p.playstyle || "").toLowerCase();
+      return ["LB", "RB", "LWB", "RWB"].includes(slot) && s.includes("offensive");
+    }) || bySlot(["LB", "RB", "LWB", "RWB"]);
+
+  const rightOffensiveFb =
+    findBy((p) => canonicalSlot(p.position_slot) === "RB" && String(p.playstyle || "").toLowerCase().includes("offensive")) ||
+    offensiveFullback;
+
+  const instructions = [];
+  const pushUnique = (instruction_type, player, reason) => {
+    if (!player) return;
+    if (instructions.some((i) => i.player_name.toLowerCase() === player.player_name.toLowerCase())) {
+      return;
+    }
+    instructions.push({ instruction_type, player_name: player.player_name, reason });
+  };
+
+  if (teamPlaystyle === "Quick Counter") {
+    pushUnique(
+      "Counter Target",
+      fastestForward,
+      "Menjaga penyerang tercepat tetap siap menusuk segera setelah bola direbut tinggi."
+    );
+    pushUnique(
+      "Defensive",
+      offensiveFullback,
+      "Menahan bek sayap ofensif agar tidak terlambat turun saat garis pertahanan tinggi diserang balik."
+    );
+  } else if (teamPlaystyle === "Possession Game") {
+    pushUnique(
+      "Anchoring",
+      centralCreator || holdingMid,
+      "Menjaga poros tengah tetap stabil sebagai pusat segitiga umpan pendek."
+    );
+    pushUnique(
+      "Offensive",
+      rightOffensiveFb,
+      "Memberi lebar lapangan di sepertiga akhir untuk membongkar blok rendah lawan."
+    );
+  } else if (teamPlaystyle === "Out Wide") {
+    pushUnique(
+      "Offensive",
+      rightOffensiveFb,
+      "Mendorong overlap penuh di sisi sayap untuk suplai umpan silang ke kotak penalti."
+    );
+    pushUnique(
+      "Anchoring",
+      holdingMid,
+      "Mengamankan koridor tengah saat kedua sisi sayap naik membantu serangan."
+    );
+  } else if (teamPlaystyle === "Long Ball") {
+    pushUnique(
+      "Counter Target",
+      targetStriker || fastestForward,
+      "Menjadi titik tuju umpan lambung langsung dan pemantul bola kedua."
+    );
+    pushUnique(
+      "Defensive",
+      holdingMid || offensiveFullback,
+      "Menjaga bentuk pertahanan dan mengamankan pantulan bola kedua di tengah."
+    );
+  } else {
+    // Long Ball Counter
+    pushUnique(
+      "Counter Target",
+      fastestForward,
+      "Tetap di garis depan untuk transisi vertikal kilat saat serangan balik."
+    );
+    pushUnique(
+      "Anchoring",
+      holdingMid,
+      "Menjaga poros tengah di depan duet bek tengah agar transisi lawan terputus."
+    );
+  }
+
+  return instructions;
 }

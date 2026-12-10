@@ -60,7 +60,7 @@ export default function UploadDropzone({
       <div className="flex items-baseline justify-between gap-2">
         <label htmlFor={inputId} className="text-sm font-medium text-ink">
           {label}
-          {required && <span className="ml-2 text-xs font-medium text-accent">Required</span>}
+          {required && <span className="ml-2 text-xs font-medium text-accent-dark">Wajib</span>}
         </label>
         <span className="font-mono text-xs text-ink-muted tabular-nums">
           {files.length}/{maxFiles}
@@ -108,7 +108,7 @@ export default function UploadDropzone({
               <ImagePlus className="h-4 w-4" aria-hidden="true" />
             </div>
             <div className="min-w-0 space-y-0.5">
-              <p className="text-sm font-medium text-ink">Drop PNG, JPG, or WebP files here</p>
+              <p className="text-sm font-medium text-ink">Lepas file PNG, JPG, atau WebP di sini</p>
               <p className="text-xs leading-relaxed text-ink-muted">{helperText}</p>
             </div>
           </div>
@@ -137,7 +137,7 @@ export default function UploadDropzone({
                 onClick={() => onFilesChange([])}
                 className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl px-3 text-xs font-medium text-ink-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
               >
-                Clear
+                Bersihkan
               </button>
             )}
           </div>

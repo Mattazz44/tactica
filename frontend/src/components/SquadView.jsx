@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, Camera, Plus, RefreshCw, Search, Upload, X, Zap } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertCircle, Camera, Plus, RefreshCw, Search, Upload, X } from "lucide-react";
 import {
   deleteSquadPlayer,
   fetchSquad,
@@ -9,13 +9,22 @@ import {
   upsertManualPlayer,
 } from "../lib/api";
 import { COMMON_PLAYSTYLES, POSITION_FILTERS } from "../lib/formations";
+import { getLineCategory } from "./JerseyBadge";
 import LiveCaptureModal from "./LiveCaptureModal";
 import PlayerCard from "./PlayerCard";
 import UploadDropzone from "./UploadDropzone";
 
+const LINE_FILTERS = [
+  { id: "ALL", label: "Semua" },
+  { id: "GK", label: "GK" },
+  { id: "DEF", label: "DEF" },
+  { id: "MID", label: "MID" },
+  { id: "FWD", label: "FWD" },
+];
+
 const INITIAL_FORM = {
   name: "",
-  overall_rating: "95",
+  overall_rating: "91",
   primary_position: "CF",
   playstyle: "Goal Poacher",
   skillsText: "",
@@ -23,24 +32,28 @@ const INITIAL_FORM = {
   key_strengths: "",
 };
 
-export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
-  const [players, setPlayers] = useState([]);
+export default function SquadView({
+  onSquadCountChange,
+  onSquadLoaded,
+  onRegisterPrimaryAction,
+  onAddNotification,
+}) {
+  const [allPlayers, setAllPlayers] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [supersubCount, setSupersubCount] = useState(0);
-  const [positionCounts, setPositionCounts] = useState({});
-  const [activePosition, setActivePosition] = useState("ALL");
+  const [activeLine, setActiveLine] = useState("ALL");
   const [supersubOnly, setSupersubOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [uploadFiles, setUploadFiles] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [uploadNotice, setUploadNotice] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
   const [refreshingPhotos, setRefreshingPhotos] = useState(false);
-
   const [liveCaptureOpen, setLiveCaptureOpen] = useState(false);
 
   const [manualOpen, setManualOpen] = useState(false);
@@ -48,46 +61,74 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
   const [manualSaving, setManualSaving] = useState(false);
   const [manualError, setManualError] = useState("");
 
-  async function loadSquad(
-    position = activePosition,
-    search = searchQuery,
-    onlySuper = supersubOnly
-  ) {
+  async function loadSquad() {
     setLoading(true);
     setError("");
     try {
-      const data = await fetchSquad({ position, search, supersubOnly: onlySuper });
-      setPlayers(data.players);
-      setTotalCount(data.total);
+      const data = await fetchSquad();
+      const list = data.players || [];
+      setAllPlayers(list);
+      setTotalCount(data.total || list.length);
       setSupersubCount(data.supersub_count || 0);
-      setPositionCounts(data.position_counts || {});
-      onSquadCountChange?.(data.total);
+      onSquadCountChange?.(data.total || list.length);
+      onSquadLoaded?.(list);
     } catch (err) {
-      setError(err.message || "Could not load your squad from the backend.");
+      setError(err.message || "Tidak dapat memuat database skuad dari backend.");
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadSquad(activePosition, searchQuery, supersubOnly);
-  }, [activePosition, supersubOnly]);
+    loadSquad();
+  }, []);
+
+  // Register SINGLE Primary CTA in bottom-right navbar (no duplicate button in header!)
+  useEffect(() => {
+    onRegisterPrimaryAction?.({
+      label: "+ Upload Screenshot Skuad",
+      disabled: false,
+      onClick: () => setUploadModalOpen(true),
+    });
+  }, [onRegisterPrimaryAction]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      loadSquad(activePosition, searchQuery, supersubOnly);
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
-
-  useEffect(() => {
-    if (!manualOpen) return;
+    if (!manualOpen && !uploadModalOpen) return;
     function onKeyDown(e) {
-      if (e.key === "Escape") setManualOpen(false);
+      if (e.key === "Escape") {
+        setManualOpen(false);
+        setUploadModalOpen(false);
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [manualOpen]);
+  }, [manualOpen, uploadModalOpen]);
+
+  const lineCounts = useMemo(() => {
+    const counts = { ALL: allPlayers.length, GK: 0, DEF: 0, MID: 0, FWD: 0 };
+    for (const p of allPlayers) {
+      const cat = getLineCategory(p.primary_position);
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return counts;
+  }, [allPlayers]);
+
+  const visiblePlayers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allPlayers.filter((p) => {
+      if (activeLine !== "ALL" && getLineCategory(p.primary_position) !== activeLine) return false;
+      if (supersubOnly && !p.is_supersub) return false;
+      if (
+        q &&
+        !p.name.toLowerCase().includes(q) &&
+        !p.playstyle.toLowerCase().includes(q) &&
+        !p.primary_position.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [allPlayers, activeLine, supersubOnly, searchQuery]);
 
   async function handleExtractScreenshots() {
     if (uploadFiles.length === 0 || uploading) return;
@@ -96,15 +137,18 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
     try {
       const res = await uploadSquadScreenshots(uploadFiles);
       setUploadFiles([]);
+      setUploadModalOpen(false);
+      const msg = `${res.extracted_players.length} pemain berhasil diekstrak ke My Squad`;
       setUploadNotice({
         type: "success",
-        text: `Extracted ${res.extracted_players.length} player(s): ${res.created_count} added, ${res.updated_count} updated. Total squad: ${res.squad_total}.`,
+        text: `${msg} (${res.created_count} baru, ${res.updated_count} diperbarui). Total skuad: ${res.squad_total}.`,
       });
-      await loadSquad(activePosition, searchQuery, supersubOnly);
+      onAddNotification?.(msg);
+      await loadSquad();
     } catch (err) {
       setUploadNotice({
         type: "error",
-        text: err.message || "Could not extract players from the screenshots.",
+        text: err.message || "Gagal mengekstrak pemain dari screenshot.",
       });
     } finally {
       setUploading(false);
@@ -117,22 +161,16 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
     setUploadNotice(null);
     try {
       const res = await refreshSquadImages();
-      if (res.checked_count === 0) {
-        setUploadNotice({
-          type: "success",
-          text: "All saved players already have portrait photos.",
-        });
-      } else {
-        setUploadNotice({
-          type: "success",
-          text: `Updated ${res.updated_count} of ${res.checked_count} missing player photo(s) from TheSportsDB.`,
-        });
-      }
-      await loadSquad(activePosition, searchQuery, supersubOnly);
+      const msg =
+        res.checked_count === 0
+          ? "Seluruh pemain sudah memiliki potret terbaru."
+          : `${res.updated_count} dari ${res.checked_count} foto pemain diperbarui.`;
+      setUploadNotice({ type: "success", text: msg });
+      await loadSquad();
     } catch (err) {
       setUploadNotice({
         type: "error",
-        text: err.message || "Could not refresh player photos.",
+        text: err.message || "Gagal memperbarui foto pemain.",
       });
     } finally {
       setRefreshingPhotos(false);
@@ -143,13 +181,10 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
     setUpdatingId(playerId);
     try {
       const updated = await quickUpdatePlayer(playerId, updates);
-      setPlayers((prev) => prev.map((p) => (p.id === playerId ? updated : p)));
-      await loadSquad(activePosition, searchQuery, supersubOnly);
+      setAllPlayers((prev) => prev.map((p) => (p.id === playerId ? updated : p)));
+      await loadSquad();
     } catch (err) {
-      setUploadNotice({
-        type: "error",
-        text: err.message || "Could not update player.",
-      });
+      setUploadNotice({ type: "error", text: err.message || "Gagal memperbarui pemain." });
       throw err;
     } finally {
       setUpdatingId(null);
@@ -163,14 +198,11 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
       const res = await deleteSquadPlayer(playerId);
       setUploadNotice({
         type: "success",
-        text: `Removed ${res.deleted_name}. Remaining squad size: ${res.remaining_total}.`,
+        text: `${res.deleted_name} dihapus. Sisa skuad: ${res.remaining_total} pemain.`,
       });
-      await loadSquad(activePosition, searchQuery, supersubOnly);
+      await loadSquad();
     } catch (err) {
-      setUploadNotice({
-        type: "error",
-        text: err.message || "Could not delete player.",
-      });
+      setUploadNotice({ type: "error", text: err.message || "Gagal menghapus pemain." });
     } finally {
       setDeletingId(null);
     }
@@ -182,15 +214,15 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
 
     const parsedRating = Number(manualForm.overall_rating);
     if (!manualForm.name.trim()) {
-      setManualError("Enter a player name.");
+      setManualError("Masukkan nama pemain.");
       return;
     }
     if (!Number.isInteger(parsedRating) || parsedRating < 40 || parsedRating > 120) {
-      setManualError("Overall rating must be an integer between 40 and 120.");
+      setManualError("OVR harus angka antara 40 hingga 120.");
       return;
     }
     if (!manualForm.playstyle.trim() || !manualForm.key_strengths.trim()) {
-      setManualError("Enter both playstyle and a short key strengths note.");
+      setManualError("Lengkapi playstyle dan ringkasan kekuatan pemain.");
       return;
     }
 
@@ -214,29 +246,16 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
       setManualForm(INITIAL_FORM);
       setUploadNotice({
         type: "success",
-        text: `Saved ${saved.name} (${saved.primary_position}, OVR ${saved.overall_rating}) to your squad.`,
+        text: `${saved.name} (${saved.primary_position}, OVR ${saved.overall_rating}) tersimpan di skuad.`,
       });
-      await loadSquad(activePosition, searchQuery, supersubOnly);
+      onAddNotification?.(`${saved.name} ditambahkan ke My Squad`);
+      await loadSquad();
     } catch (err) {
-      setManualError(err.message || "Could not save player.");
+      setManualError(err.message || "Gagal menyimpan pemain.");
     } finally {
       setManualSaving(false);
     }
   }
-
-  function appendCapturedFiles(incoming) {
-    setUploadFiles((prev) => [...prev, ...incoming].slice(0, 10));
-    setUploadNotice({
-      type: "success",
-      text: `Added ${incoming.length} live capture frame(s). Click Extract Players to run OCR.`,
-    });
-  }
-
-  const remainingForXI = Math.max(0, 11 - totalCount);
-  const fwdCount = (positionCounts.CF || 0) + (positionCounts.LWF || 0) + (positionCounts.RWF || 0);
-  const midCount = (positionCounts.AMF || 0) + (positionCounts.CMF || 0) + (positionCounts.DMF || 0);
-  const defCount = (positionCounts.CB || 0) + (positionCounts.LB || 0) + (positionCounts.RB || 0);
-  const gkCount = positionCounts.GK || 0;
 
   return (
     <div className="space-y-5">
@@ -246,328 +265,201 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
         ))}
       </datalist>
 
-      {/* Page Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      {/* Header matching 02_My_Squad (ZERO duplicate black CTA here; search bar cleanly on right) */}
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-[clamp(1.4rem,1.1rem+0.9vw,1.75rem)] font-semibold tracking-tight text-ink">
-            My Squad
-          </h1>
+          <h1 className="text-[28px] font-bold tracking-tight text-ink">My Squad</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            High-sharpness eFootball OCR extraction, player skills, and 1-click Super-sub tagging.
+            {totalCount} pemain tersimpan · Atribut kunci &amp; Live Update Condition aktif.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative w-full sm:w-72">
+          <label htmlFor="squad-search-input" className="sr-only">
+            Cari nama pemain atau playstyle
+          </label>
+          <Search
+            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
+            aria-hidden="true"
+          />
+          <input
+            id="squad-search-input"
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari nama atau playstyle..."
+            className="min-h-[44px] w-full rounded-full border border-line bg-surface pl-10 pr-4 text-[13px] text-ink placeholder:text-ink-muted focus:border-accent"
+          />
+        </div>
+      </header>
+
+      {/* Filter Row: Line Pills (Semua, GK, DEF, MID, FWD) + Secondary Utilities */}
+      <section aria-label="Filter posisi skuad" className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="group"
+          aria-label="Filter lini posisi"
+          className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5 md:flex-wrap"
+        >
+          {LINE_FILTERS.map((line) => {
+            const isSelected = activeLine === line.id;
+            return (
+              <button
+                key={line.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => setActiveLine(line.id)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] transition-all duration-200 ease-out hover:-translate-y-0.5 ${
+                  isSelected
+                    ? "bg-ink font-semibold text-white"
+                    : "border border-line bg-surface font-medium text-ink hover:bg-muted"
+                }`}
+              >
+                <span>{line.label}</span>
+                <span
+                  className={`font-mono text-xs tabular-nums ${
+                    isSelected ? "text-[#94A3B8]" : "text-ink-muted"
+                  }`}
+                >
+                  {lineCounts[line.id] || 0}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setLiveCaptureOpen(true)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink shadow-card transition-colors hover:bg-muted"
+            disabled={refreshingPhotos || totalCount === 0}
+            onClick={handleRefreshPhotos}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-ink transition-all duration-200 ease-out hover:-translate-y-0.5 hover:bg-muted disabled:translate-y-0 disabled:opacity-50"
           >
-            <Camera className="h-4 w-4 text-accent" aria-hidden="true" />
-            <span>Live Capture</span>
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-accent-dark ${refreshingPhotos ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            <span>{refreshingPhotos ? "Menyegarkan..." : "Refresh Photos"}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => {
-              setManualError("");
-              setManualOpen(true);
-            }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink shadow-card transition-colors hover:bg-muted"
+            onClick={() => setManualOpen(true)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-ink transition-all duration-200 ease-out hover:-translate-y-0.5 hover:bg-muted"
           >
-            <Plus className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-            <span>Add Player</span>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Tambah Manual</span>
           </button>
 
-          {totalCount >= 11 && onOpenAnalyzer && (
-            <button
-              type="button"
-              onClick={onOpenAnalyzer}
-              className="inline-flex min-h-[44px] items-center rounded-xl bg-accent px-4 text-xs font-semibold text-accent-contrast transition-colors hover:bg-accent-hover"
-            >
-              Analyze Match
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Squad Composition Metric Strip */}
-      <section
-        aria-label="Squad positional composition"
-        className="panel grid grid-cols-2 divide-y divide-line overflow-hidden sm:grid-cols-6 sm:divide-x sm:divide-y-0"
-      >
-        <div className="col-span-2 flex flex-col justify-between px-5 py-4 sm:col-span-1">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-ink-muted">Total Squad</p>
-            <span className="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent">
-              {remainingForXI > 0 ? `Need ${remainingForXI}` : "XI Ready"}
-            </span>
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
-            {totalCount}
-          </p>
-        </div>
-        <div className="flex flex-col justify-between px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-ink-muted">Super-subs</p>
-            <Zap className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
-            {supersubCount}
-          </p>
-        </div>
-        <div className="flex flex-col justify-between px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-ink-muted">Forwards</p>
-            <span className="font-mono text-[11px] font-semibold text-ink-muted">FWD</span>
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
-            {fwdCount}
-          </p>
-        </div>
-        <div className="flex flex-col justify-between px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-ink-muted">Midfield</p>
-            <span className="font-mono text-[11px] font-semibold text-ink-muted">MID</span>
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
-            {midCount}
-          </p>
-        </div>
-        <div className="flex flex-col justify-between px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-ink-muted">Defenders</p>
-            <span className="font-mono text-[11px] font-semibold text-ink-muted">DEF</span>
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
-            {defCount}
-          </p>
-        </div>
-        <div className="flex flex-col justify-between px-5 py-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-ink-muted">Keepers</p>
-            <span className="font-mono text-[11px] font-semibold text-ink-muted">GK</span>
-          </div>
-          <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">
-            {gkCount}
-          </p>
+          <button
+            type="button"
+            aria-pressed={supersubOnly}
+            onClick={() => setSupersubOnly((prev) => !prev)}
+            className={`inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-semibold transition-colors ${
+              supersubOnly
+                ? "bg-ink text-white"
+                : "bg-supersub-bg text-supersub-ink hover:opacity-90"
+            }`}
+          >
+            Super-sub ({supersubCount})
+          </button>
         </div>
       </section>
 
-      {/* Screenshot & Live Capture Import Panel */}
-      <section aria-label="Import squad screenshots" className="panel space-y-4 p-6">
-        <UploadDropzone
-          label="My Team / Game Plan Screenshots"
-          helperText="Upload 1 to 10 screenshots or use Live Capture. Pillow sharpens text edges before Gemini reads accented names and skills."
-          files={uploadFiles}
-          onFilesChange={setUploadFiles}
-          maxFiles={10}
-          disabled={uploading}
-          buttonLabel="Select screenshots"
-        />
-
-        <div className="flex flex-col items-start justify-between gap-3 border-t border-line pt-4 sm:flex-row sm:items-center">
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => setLiveCaptureOpen(true)}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-line bg-muted/60 px-4 text-xs font-semibold text-ink transition-colors hover:bg-muted"
-          >
-            <Camera className="h-4 w-4 text-accent" aria-hidden="true" />
-            <span>Snap via Camera / PC Screen</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={uploadFiles.length === 0 || uploading}
-            onClick={handleExtractScreenshots}
-            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-hover disabled:border disabled:border-line disabled:bg-muted disabled:text-ink-muted sm:w-auto"
-          >
-            <Upload className="h-4 w-4" aria-hidden="true" />
-            <span>{uploading ? "Running Precision OCR..." : "Extract Players"}</span>
-          </button>
-        </div>
-
-        {uploadNotice && (
-          <div
-            role={uploadNotice.type === "error" ? "alert" : "status"}
-            className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm ${
-              uploadNotice.type === "error"
-                ? "border-red-200 bg-red-50 text-red-900 dark:border-red-500/35 dark:bg-red-950/40 dark:text-red-200"
-                : "border-accent-line bg-accent-soft text-ink"
-            }`}
-          >
+      {uploadNotice && (
+        <div
+          role={uploadNotice.type === "error" ? "alert" : "status"}
+          className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+            uploadNotice.type === "error"
+              ? "border-red-200 bg-red-50 text-red-900"
+              : "border-accent-line bg-pitch text-ink"
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
             {uploadNotice.type === "error" && (
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             )}
             <span>{uploadNotice.text}</span>
           </div>
-        )}
-      </section>
-
-      {/* Segmented Position + Super-sub Filter + Search */}
-      <section aria-label="Filter squad players" className="space-y-3 pt-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-sm font-semibold text-ink">Squad Roster</h2>
-            <span className="rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-ink-muted tabular-nums">
-              {players.length} / {totalCount}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={refreshingPhotos || totalCount === 0}
-              onClick={handleRefreshPhotos}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 text-xs font-semibold text-ink transition-colors hover:bg-muted disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 text-accent ${refreshingPhotos ? "animate-spin" : ""}`}
-                aria-hidden="true"
-              />
-              <span>{refreshingPhotos ? "Refreshing..." : "Refresh Photos"}</span>
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={supersubOnly}
-              onClick={() => setSupersubOnly((prev) => !prev)}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
-                supersubOnly
-                  ? "border-accent-line bg-accent-soft text-accent"
-                  : "border-line bg-surface text-ink-muted hover:bg-muted hover:text-ink"
-              }`}
-            >
-              <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Super-subs Only ({supersubCount})</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div
-            role="group"
-            aria-label="Filter by primary position"
-            className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl border border-line bg-muted p-1 md:flex-wrap md:overflow-visible"
+          <button
+            type="button"
+            onClick={() => setUploadNotice(null)}
+            aria-label="Tutup pesan"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-surface"
           >
-            {POSITION_FILTERS.map((pos) => {
-              const isSelected = activePosition === pos;
-              const count = pos === "ALL" ? totalCount : positionCounts[pos] || 0;
-              return (
-                <button
-                  key={pos}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => setActivePosition(pos)}
-                  className={`inline-flex min-h-[44px] min-w-[48px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
-                    isSelected
-                      ? "bg-surface font-semibold text-ink shadow-card"
-                      : "text-ink-muted hover:text-ink"
-                  }`}
-                >
-                  <span className="font-mono">{pos}</span>
-                  <span className="font-mono text-[11px] text-ink-muted tabular-nums">{count}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="relative w-full shrink-0 lg:w-64">
-            <label htmlFor="squad-search-input" className="sr-only">
-              Search squad by player name, playstyle, or skill
-            </label>
-            <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
-              aria-hidden="true"
-            />
-            <input
-              id="squad-search-input"
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name, style, skill..."
-              className="min-h-[44px] w-full rounded-xl border border-line bg-surface pl-10 pr-3.5 text-sm text-ink placeholder:text-ink-muted shadow-card focus:border-accent"
-            />
-          </div>
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
-      </section>
+      )}
 
-      {/* Roster States or Responsive Player Card Grid */}
+      {/* Responsive 2x4 Grid matching 02_My_Squad */}
       {loading ? (
-        <div role="status" aria-live="polite" className="space-y-3">
-          <p className="text-sm text-ink-muted">Loading squad database...</p>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2].map((slot) => (
-              <div key={slot} className="panel h-40 p-4" />
-            ))}
-          </div>
+        <div role="status" aria-live="polite" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+            <div key={i} className="panel h-[212px] p-4" />
+          ))}
         </div>
       ) : error ? (
         <div
           role="alert"
-          className="panel flex flex-col items-start justify-between gap-4 border-red-200 bg-red-50 p-6 text-sm text-red-900 dark:border-red-500/35 dark:bg-red-950/35 dark:text-red-200 sm:flex-row sm:items-center"
+          className="panel flex flex-col items-start justify-between gap-4 border-red-200 bg-red-50 p-6 text-sm text-red-900 sm:flex-row sm:items-center"
         >
           <div className="flex items-start gap-3">
             <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
             <div>
-              <p className="font-semibold">Could not reach Tactica backend</p>
-              <p className="mt-0.5 text-xs opacity-90">
-                {error}. Make sure the FastAPI server is running on port 8000.
-              </p>
+              <p className="font-semibold">Backend Tactica tidak terjangkau</p>
+              <p className="mt-0.5 text-xs">{error}. Pastikan server FastAPI berjalan di port 8000.</p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => loadSquad(activePosition, searchQuery, supersubOnly)}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink hover:bg-muted"
+            onClick={loadSquad}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full bg-ink px-4 text-xs font-semibold text-white"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Retry Connection</span>
+            <span>Coba Lagi</span>
           </button>
         </div>
       ) : totalCount === 0 ? (
         <div className="panel flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-sm font-semibold text-ink">No players saved yet</h2>
+            <h2 className="text-base font-semibold text-ink">Belum ada pemain di database lokal</h2>
             <p className="mt-1 max-w-xl text-xs leading-relaxed text-ink-muted">
-              Your local SQLite roster is empty. Upload eFootball My Team screenshots, use Live
-              Capture, or add players manually to build your starting pool.
+              Tekan tombol <strong>+ Upload Screenshot Skuad</strong> di pojok kanan bawah untuk memindai
+              daftar pemain My Team eFootball otomatis, atau tambahkan pemain secara manual.
             </p>
           </div>
           <button
             type="button"
             onClick={() => setManualOpen(true)}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border border-line bg-muted px-4 text-xs font-semibold text-ink transition-colors hover:bg-muted-hover"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-line bg-canvas px-4 text-xs font-semibold text-ink hover:bg-muted"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Add First Player Manually</span>
+            <span>Tambah Manual</span>
           </button>
         </div>
-      ) : players.length === 0 ? (
+      ) : visiblePlayers.length === 0 ? (
         <div className="panel flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-sm font-semibold text-ink">No players match the current filter</h2>
+            <h2 className="text-sm font-semibold text-ink">Tidak ada pemain yang cocok dengan filter</h2>
             <p className="mt-1 text-xs text-ink-muted">
-              Adjust your position, Super-sub, or search filter to view all {totalCount} saved
-              players.
+              Ubah filter lini posisi atau kata pencarian untuk melihat seluruh {totalCount} pemain.
             </p>
           </div>
           <button
             type="button"
             onClick={() => {
-              setActivePosition("ALL");
+              setActiveLine("ALL");
               setSupersubOnly(false);
               setSearchQuery("");
             }}
-            className="inline-flex min-h-[44px] shrink-0 items-center rounded-xl border border-line bg-muted px-4 text-xs font-semibold text-ink transition-colors hover:bg-muted-hover"
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-line bg-canvas px-4 text-xs font-semibold text-ink hover:bg-muted"
           >
-            Reset Filters
+            Reset Filter
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {players.map((player) => (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {visiblePlayers.map((player) => (
             <PlayerCard
               key={player.id}
               player={player}
@@ -580,11 +472,83 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
         </div>
       )}
 
+      {/* Upload Screenshot Modal triggered by the SINGLE primary CTA in bottom-right navbar */}
+      {uploadModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="upload-squad-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !uploading) setUploadModalOpen(false);
+          }}
+        >
+          <div className="panel max-h-[90dvh] w-full max-w-xl overflow-y-auto p-6 shadow-popover">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="upload-squad-modal-title" className="text-base font-bold text-ink">
+                  Upload Screenshot My Team
+                </h2>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Unggah 1 sampai 10 screenshot skuad eFootball atau ambil langsung via kamera tablet/PC.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => setUploadModalOpen(false)}
+                aria-label="Tutup dialog upload"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-muted hover:text-ink"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-4">
+              <UploadDropzone
+                label="Screenshot My Team / Daftar Pemain"
+                helperText="Format PNG, JPG, atau WebP. Nama pemain yang sama akan diperbarui otomatis tanpa duplikat."
+                buttonLabel="Pilih Screenshot"
+                files={uploadFiles}
+                onFilesChange={setUploadFiles}
+                maxFiles={10}
+                disabled={uploading}
+              />
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => setLiveCaptureOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-canvas px-4 text-xs font-semibold text-ink hover:bg-muted disabled:opacity-50"
+              >
+                <Camera className="h-4 w-4 text-accent-dark" aria-hidden="true" />
+                <span>Live Capture Kamera / Layar</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={uploading || uploadFiles.length === 0}
+                onClick={handleExtractScreenshots}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-ink px-5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-45"
+              >
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                <span>{uploading ? "Mengekstrak pemain..." : "Ekstrak ke My Squad"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Live Capture Modal */}
       <LiveCaptureModal
         open={liveCaptureOpen}
         onClose={() => setLiveCaptureOpen(false)}
-        onCaptureFiles={appendCapturedFiles}
+        onCaptureFiles={(incoming) => {
+          setUploadFiles((prev) => [...prev, ...incoming].slice(0, 10));
+          setUploadModalOpen(true);
+        }}
         targetLabel="My Squad Screenshots"
       />
 
@@ -594,44 +558,41 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-player-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
           onClick={(e) => {
             if (e.target === e.currentTarget) setManualOpen(false);
           }}
         >
-          <div className="panel max-h-[90dvh] w-full max-w-lg overflow-y-auto p-6">
+          <div className="panel max-h-[90dvh] w-full max-w-lg overflow-y-auto p-6 shadow-popover">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 id="add-player-title" className="text-base font-semibold text-ink">
-                  Add or Update Player
+                <h2 id="add-player-title" className="text-base font-bold text-ink">
+                  Tambah atau Perbarui Pemain
                 </h2>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Entering an existing player name updates their saved record without duplicates.
+                  Memasukkan nama pemain yang sudah ada akan memperbarui datanya tanpa duplikat.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setManualOpen(false)}
-                aria-label="Close add player dialog"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-ink-muted hover:bg-muted hover:text-ink"
+                aria-label="Tutup dialog tambah pemain"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-muted hover:text-ink"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            <form onSubmit={handleManualSubmit} className="mt-5 space-y-4">
+            <form onSubmit={handleManualSubmit} className="mt-4 space-y-3.5">
               {manualError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 dark:border-red-500/35 dark:bg-red-950/40 dark:text-red-200"
-                >
+                <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
                   {manualError}
                 </div>
               )}
 
               <div>
                 <label htmlFor="player-name" className="block text-xs font-medium text-ink">
-                  Player Name
+                  Nama Pemain
                 </label>
                 <input
                   id="player-name"
@@ -639,23 +600,21 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
                   required
                   value={manualForm.name}
                   onChange={(e) => setManualForm({ ...manualForm, name: e.target.value })}
-                  placeholder="e.g. K. Mbappé, L. Modrić"
-                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-line bg-muted/60 px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
+                  placeholder="contoh: K. Mbappé, Rodri"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="player-pos" className="block text-xs font-medium text-ink">
-                    Primary Position
+                    Posisi Utama
                   </label>
                   <select
                     id="player-pos"
                     value={manualForm.primary_position}
-                    onChange={(e) =>
-                      setManualForm({ ...manualForm, primary_position: e.target.value })
-                    }
-                    className="mt-1.5 min-h-[44px] w-full rounded-xl border border-line bg-muted/60 px-3 font-mono text-sm text-ink focus:border-accent"
+                    onChange={(e) => setManualForm({ ...manualForm, primary_position: e.target.value })}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3 font-mono text-sm text-ink focus:border-accent"
                   >
                     {POSITION_FILTERS.filter((p) => p !== "ALL").map((pos) => (
                       <option key={pos} value={pos}>
@@ -676,10 +635,8 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
                     max={120}
                     required
                     value={manualForm.overall_rating}
-                    onChange={(e) =>
-                      setManualForm({ ...manualForm, overall_rating: e.target.value })
-                    }
-                    className="mt-1.5 min-h-[44px] w-full rounded-xl border border-line bg-muted/60 px-3 font-mono text-sm text-ink tabular-nums focus:border-accent"
+                    onChange={(e) => setManualForm({ ...manualForm, overall_rating: e.target.value })}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3 font-mono text-sm text-ink tabular-nums focus:border-accent"
                   />
                 </div>
               </div>
@@ -695,51 +652,47 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
                   required
                   value={manualForm.playstyle}
                   onChange={(e) => setManualForm({ ...manualForm, playstyle: e.target.value })}
-                  placeholder="e.g. Anchor Man, Build Up, Goal Poacher"
-                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-line bg-muted/60 px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
+                  placeholder="contoh: Anchor Man, Build Up, Goal Poacher"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
                 />
               </div>
 
               <div>
                 <label htmlFor="player-skills" className="block text-xs font-medium text-ink">
-                  Player Skills (comma-separated, optional)
+                  Skills (opsional, pisahkan koma)
                 </label>
                 <input
                   id="player-skills"
                   type="text"
                   value={manualForm.skillsText}
                   onChange={(e) => setManualForm({ ...manualForm, skillsText: e.target.value })}
-                  placeholder="Double Touch, Through Passing, First-time Shot"
-                  className="mt-1.5 min-h-[44px] w-full rounded-xl border border-line bg-muted/60 px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
+                  placeholder="Double Touch, Through Passing"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
                 />
               </div>
 
-              <label className="flex min-h-[44px] items-center gap-3 rounded-xl border border-line bg-muted/50 px-3.5 py-2 text-xs font-semibold text-ink">
+              <label className="flex min-h-[44px] items-center gap-3 rounded-xl border border-line bg-canvas px-3.5 py-2 text-xs font-semibold text-ink">
                 <input
                   type="checkbox"
                   checked={manualForm.is_supersub}
-                  onChange={(e) =>
-                    setManualForm({ ...manualForm, is_supersub: e.target.checked })
-                  }
-                  className="h-4 w-4 accent-[#15803D]"
+                  onChange={(e) => setManualForm({ ...manualForm, is_supersub: e.target.checked })}
+                  className="h-4 w-4 accent-[#10B981]"
                 />
-                <span>Tag as Super-sub second-half impact weapon</span>
+                <span>Tandai sebagai Super-sub babak kedua</span>
               </label>
 
               <div>
                 <label htmlFor="player-strengths" className="block text-xs font-medium text-ink">
-                  Key Strengths (1 sentence)
+                  Ringkasan Kelebihan (1 kalimat)
                 </label>
                 <textarea
                   id="player-strengths"
                   rows={2}
                   required
                   value={manualForm.key_strengths}
-                  onChange={(e) =>
-                    setManualForm({ ...manualForm, key_strengths: e.target.value })
-                  }
-                  placeholder="Concise summary of tactical strengths on the pitch"
-                  className="mt-1.5 w-full rounded-xl border border-line bg-muted/60 px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
+                  onChange={(e) => setManualForm({ ...manualForm, key_strengths: e.target.value })}
+                  placeholder="Akselerasi tajam menembus garis pertahanan tinggi."
+                  className="mt-1 w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
                 />
               </div>
 
@@ -747,16 +700,16 @@ export default function SquadView({ onSquadCountChange, onOpenAnalyzer }) {
                 <button
                   type="button"
                   onClick={() => setManualOpen(false)}
-                  className="min-h-[44px] rounded-xl bg-muted px-4 text-sm font-medium text-ink transition-colors hover:bg-muted-hover"
+                  className="min-h-[44px] rounded-full border border-line bg-surface px-5 text-sm font-medium text-ink hover:bg-muted"
                 >
-                  Cancel
+                  Batal
                 </button>
                 <button
                   type="submit"
                   disabled={manualSaving}
-                  className="min-h-[44px] rounded-xl bg-accent px-5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-hover disabled:opacity-50"
+                  className="min-h-[44px] rounded-full bg-ink px-5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
                 >
-                  {manualSaving ? "Saving..." : "Save Player"}
+                  {manualSaving ? "Menyimpan..." : "Simpan Pemain"}
                 </button>
               </div>
             </form>

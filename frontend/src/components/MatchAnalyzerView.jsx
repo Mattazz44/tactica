@@ -1,424 +1,427 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  AlertCircle,
-  Camera,
-  ChevronDown,
-  ChevronUp,
-  ClipboardList,
-  Crosshair,
-  Users,
-} from "lucide-react";
+import { AlertCircle, Camera, LayoutGrid, Upload, X } from "lucide-react";
 import { analyzeMatch, quickScoutOpponent } from "../lib/api";
-import AnalysisReportView from "./AnalysisReportView";
 import LiveCaptureModal from "./LiveCaptureModal";
-import UploadDropzone from "./UploadDropzone";
+
+function CleanDashedDropzone({
+  id,
+  title,
+  description,
+  icon: Icon,
+  files,
+  onFilesChange,
+  onOpenCamera,
+  maxFiles = 5,
+  disabled = false,
+}) {
+  const inputRef = useRef(null);
+  const [dragging, setDragging] = useState(false);
+
+  function addFiles(fileList) {
+    const incoming = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
+    if (!incoming.length) return;
+    onFilesChange([...files, ...incoming].slice(0, maxFiles));
+  }
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!disabled) setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        if (!disabled) addFiles(e.dataTransfer.files);
+      }}
+      className={`flex flex-1 flex-col items-center justify-center rounded-2xl border-[1.5px] border-dashed px-6 py-7 text-center transition-colors ${
+        dragging || files.length > 0
+          ? "border-accent bg-[#F5FBF8]"
+          : "border-[#10B981]/60 bg-surface hover:border-accent"
+      }`}
+    >
+      <input
+        ref={inputRef}
+        id={id}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        multiple={maxFiles > 1}
+        disabled={disabled}
+        className="sr-only"
+        onChange={(e) => {
+          addFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
+
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => inputRef.current?.click()}
+        className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-pitch text-accent-dark transition-opacity hover:opacity-85 disabled:opacity-50"
+        aria-label={`Unggah ${title}`}
+      >
+        <Icon className="h-5 w-5" aria-hidden="true" />
+      </button>
+
+      <h2 className="mt-3 text-[15px] font-semibold text-ink">{title}</h2>
+      <p className="mt-1 max-w-xs text-[12.5px] leading-relaxed text-ink-muted">{description}</p>
+
+      {/* Only render uploaded file pills dynamically when user selects files (clean empty dropzone!) */}
+      {files.length > 0 ? (
+        <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+          {files.map((file, idx) => (
+            <span
+              key={`${file.name}-${idx}`}
+              className="inline-flex items-center gap-2 rounded-full border border-accent/40 bg-pitch py-1 pl-3 pr-1.5 font-mono text-xs text-accent-dark"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+              <span className="max-w-[180px] truncate">{file.name} · Terunggah</span>
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label={`Hapus ${file.name}`}
+                onClick={() => onFilesChange(files.filter((_, i) => i !== idx))}
+                className="-my-2 -mr-1.5 inline-flex h-11 w-11 items-center justify-center rounded-full text-accent-dark hover:bg-surface"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => inputRef.current?.click()}
+            className="inline-flex min-h-[44px] items-center rounded-full border border-line bg-canvas px-4 text-xs font-medium text-ink transition-all duration-200 ease-out hover:-translate-y-0.5 hover:bg-muted"
+          >
+            Pilih File
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onOpenCamera}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line bg-canvas px-3.5 text-xs font-medium text-ink transition-all duration-200 ease-out hover:-translate-y-0.5 hover:bg-muted"
+          >
+            <Camera className="h-3.5 w-3.5 text-accent-dark" aria-hidden="true" />
+            <span>Kamera</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function MatchAnalyzerView({
   squadCount,
   activeReport,
   onAnalysisComplete,
-  onReportUpdated,
-  onGoToSquad,
+  onOpenPitch,
+  onOpenSquad,
+  onRegisterPrimaryAction,
+  onAddNotification,
 }) {
-  const [mode, setMode] = useState("full"); // "full" | "quick_scout"
-  const [matchStatsImages, setMatchStatsImages] = useState([]);
-  const [gameplayImages, setGameplayImages] = useState([]);
-  const [scoutImages, setScoutImages] = useState([]);
+  const [mode, setMode] = useState("post_match"); // "post_match" | "pre_match"
+  const [statsFiles, setStatsFiles] = useState([]);
+  const [opponentFiles, setOpponentFiles] = useState([]);
   const [notes, setNotes] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState("");
-  const [uploaderOpen, setUploaderOpen] = useState(!activeReport);
-  const [captureTarget, setCaptureTarget] = useState(null); // "stats" | "gameplay" | "scout" | null
-  const userToggled = useRef(false);
+  const [captureTarget, setCaptureTarget] = useState(null);
 
+  const squadReady = squadCount >= 11;
+  const canRun =
+    squadReady &&
+    !analyzing &&
+    (mode === "post_match" ? statsFiles.length > 0 : opponentFiles.length > 0 || statsFiles.length > 0);
+
+  async function runAnalysis() {
+    if (!canRun) {
+      if (!squadReady) {
+        setError(`Minimal 11 pemain diperlukan di My Squad (saat ini ${squadCount}).`);
+      } else {
+        setError("Unggah minimal 1 screenshot statistik pertandingan atau formasi lawan terlebih dahulu.");
+      }
+      return;
+    }
+
+    setAnalyzing(true);
+    setError("");
+    try {
+      let report;
+      if (mode === "pre_match") {
+        const oppImg = opponentFiles[0] || statsFiles[0];
+        report = await quickScoutOpponent({ opponentImage: oppImg, notes });
+      } else {
+        report = await analyzeMatch({
+          matchStatsImages: statsFiles,
+          gameplayImages: opponentFiles,
+          notes,
+        });
+      }
+      setStatsFiles([]);
+      setOpponentFiles([]);
+      onAnalysisComplete?.(report);
+      onAddNotification?.(`Analisis Match (${report.recommended_formation} ${report.recommended_team_playstyle?.playstyle}) selesai`);
+    } catch (err) {
+      setError(err.message || "Gagal menganalisis screenshot pertandingan.");
+    } finally {
+      setAnalyzing(false);
+    }
+  }
+
+  // Register SINGLE Primary CTA in bottom-right navbar (no duplicate button in left column!)
   useEffect(() => {
-    if (activeReport && !userToggled.current) {
-      setUploaderOpen(false);
-    }
-  }, [activeReport]);
+    onRegisterPrimaryAction?.({
+      label: analyzing ? "Menganalisis..." : "Analisis Pertandingan",
+      disabled: analyzing,
+      onClick: runAnalysis,
+    });
+  }, [onRegisterPrimaryAction, analyzing, canRun, mode, statsFiles, opponentFiles, notes, squadReady, squadCount]);
 
-  const hasEnoughPlayers = squadCount >= 11;
-
-  async function handleRunFullAnalysis(e) {
-    e.preventDefault();
-    if (!hasEnoughPlayers || matchStatsImages.length === 0 || analyzing) return;
-
-    setAnalyzing(true);
-    setError("");
-    try {
-      const report = await analyzeMatch({
-        matchStatsImages,
-        gameplayImages,
-        notes,
-      });
-      onAnalysisComplete?.(report);
-      setUploaderOpen(false);
-    } catch (err) {
-      setError(err.message || "Could not complete tactical analysis.");
-    } finally {
-      setAnalyzing(false);
-    }
-  }
-
-  async function handleRunQuickScout(e) {
-    e.preventDefault();
-    if (!hasEnoughPlayers || scoutImages.length === 0 || analyzing) return;
-
-    setAnalyzing(true);
-    setError("");
-    try {
-      const report = await quickScoutOpponent({
-        opponentImage: scoutImages[0],
-        notes,
-      });
-      onAnalysisComplete?.(report);
-      setUploaderOpen(false);
-    } catch (err) {
-      setError(err.message || "Could not complete Pre-Match Quick Scout.");
-    } finally {
-      setAnalyzing(false);
-    }
-  }
-
-  function handleCapturedFiles(files) {
-    if (!files || files.length === 0) return;
-    if (captureTarget === "scout") {
-      setScoutImages([files[0]]);
-    } else if (captureTarget === "gameplay") {
-      setGameplayImages((prev) => [...prev, ...files].slice(0, 3));
-    } else {
-      setMatchStatsImages((prev) => [...prev, ...files].slice(0, 5));
-    }
-  }
+  const diagnosisFormation = activeReport?.recommended_formation || "4-3-3";
+  const diagnosisPlaystyle = activeReport?.recommended_team_playstyle?.playstyle || "Long Ball Counter";
+  const diagnosisSummary = activeReport?.match_diagnosis || "";
+  const diagnosisTips = activeReport?.actionable_tips || [];
 
   return (
     <div className="space-y-5">
-      {/* Page Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      {/* Header matching 04_Match_Analyzer */}
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-[clamp(1.4rem,1.1rem+0.9vw,1.75rem)] font-semibold tracking-tight text-ink">
-            Match Analyzer
-          </h1>
+          <h1 className="text-[28px] font-bold tracking-tight text-ink">Match Analyzer</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Run full post-match diagnostics or pre-match Quick Scout using only your saved squad.
+            Unggah screenshot statistik pertandingan &amp; formasi lawan untuk diagnosis taktik AI.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-xs font-medium text-ink-muted">
-            <span className="font-mono font-semibold text-ink tabular-nums">{squadCount}</span>
-            <span>/ 11 min squad</span>
-          </span>
-
-          {activeReport && (
-            <button
-              type="button"
-              aria-expanded={uploaderOpen}
-              onClick={() => {
-                userToggled.current = true;
-                setUploaderOpen((prev) => !prev);
-              }}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-line bg-surface px-4 text-xs font-semibold text-ink shadow-card transition-colors hover:bg-muted"
-            >
-              {uploaderOpen ? (
-                <>
-                  <ChevronUp className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-                  <span>Hide Analyzer Form</span>
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-                  <span>New Analysis / Quick Scout</span>
-                </>
-              )}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Squad Readiness Callout when < 11 Players */}
-      {!hasEnoughPlayers && (
-        <section
-          role="status"
-          className="panel flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center"
+        {/* Mode Switcher Pill (Post-Match / Pre-Match) */}
+        <div
+          role="tablist"
+          aria-label="Mode analisis pertandingan"
+          className="inline-flex items-center gap-1 rounded-full border border-line bg-surface p-1"
         >
-          <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-ink">
-              Squad database needs at least 11 players ({squadCount}/11 saved)
-            </h2>
-            <p className="text-xs leading-relaxed text-ink-muted">
-              Add <span className="font-mono font-semibold text-ink">{11 - squadCount}</span> more
-              player(s) in My Squad so Starting XI and Super-Sub picks come strictly from your
-              roster.
-            </p>
-          </div>
           <button
             type="button"
-            onClick={onGoToSquad}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-contrast transition-colors hover:bg-accent-hover"
+            role="tab"
+            aria-selected={mode === "post_match"}
+            onClick={() => setMode("post_match")}
+            className={`min-h-[44px] rounded-full px-4 text-[13px] transition-colors ${
+              mode === "post_match"
+                ? "bg-ink font-semibold text-white"
+                : "font-medium text-ink-muted hover:text-ink"
+            }`}
           >
-            <Users className="h-4 w-4" aria-hidden="true" />
-            <span>Open My Squad</span>
+            Post-Match
           </button>
-        </section>
-      )}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "pre_match"}
+            onClick={() => setMode("pre_match")}
+            className={`min-h-[44px] rounded-full px-4 text-[13px] transition-colors ${
+              mode === "pre_match"
+                ? "bg-ink font-semibold text-white"
+                : "font-medium text-ink-muted hover:text-ink"
+            }`}
+          >
+            Pre-Match
+          </button>
+        </div>
+      </header>
 
-      {/* Upload & Mode Switcher Panel */}
-      {uploaderOpen && (
-        <div className="panel space-y-5 p-6">
-          {/* Segmented Mode Tabs: Full Post-Match vs Quick Scout (Pre-Match) */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div
-              role="tablist"
-              aria-label="Analysis mode"
-              className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-muted p-1 sm:w-auto"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "full"}
-                onClick={() => {
-                  setMode("full");
-                  setError("");
-                }}
-                className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors ${
-                  mode === "full"
-                    ? "bg-surface text-ink shadow-card"
-                    : "text-ink-muted hover:text-ink"
-                }`}
-              >
-                <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Post-Match Analyzer</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "quick_scout"}
-                onClick={() => {
-                  setMode("quick_scout");
-                  setError("");
-                }}
-                className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 text-xs font-semibold transition-colors ${
-                  mode === "quick_scout"
-                    ? "bg-surface text-accent shadow-card"
-                    : "text-ink-muted hover:text-ink"
-                }`}
-              >
-                <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Quick Scout (Pre-Match)</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {mode === "quick_scout" ? (
-                <button
-                  type="button"
-                  disabled={analyzing}
-                  onClick={() => setCaptureTarget("scout")}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-muted/60 px-3.5 text-xs font-semibold text-ink transition-colors hover:bg-muted"
-                >
-                  <Camera className="h-4 w-4 text-accent" aria-hidden="true" />
-                  <span>Live Capture Opponent</span>
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={analyzing}
-                    onClick={() => setCaptureTarget("stats")}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-muted/60 px-3.5 text-xs font-semibold text-ink transition-colors hover:bg-muted"
-                  >
-                    <Camera className="h-4 w-4 text-accent" aria-hidden="true" />
-                    <span>Capture Stats</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={analyzing}
-                    onClick={() => setCaptureTarget("gameplay")}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-line bg-muted/60 px-3.5 text-xs font-semibold text-ink transition-colors hover:bg-muted"
-                  >
-                    <Camera className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-                    <span>Capture Gameplay</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {mode === "quick_scout" ? (
-            <form onSubmit={handleRunQuickScout} className="space-y-5">
-              <UploadDropzone
-                label="Opponent Pre-Match Game Plan (1 Image)"
-                helperText="Snap or upload 1 photo of the opponent's formation during the pre-match loading screen for an immediate counter-formation, playstyle, and Tight Marking plan."
-                files={scoutImages}
-                onFilesChange={setScoutImages}
-                maxFiles={1}
-                required
-                disabled={analyzing}
-                buttonLabel="Select opponent screenshot"
-              />
-
-              <div>
-                <label htmlFor="scout-notes-input" className="block text-sm font-medium text-ink">
-                  Pre-Match Note (Optional)
-                </label>
-                <input
-                  id="scout-notes-input"
-                  type="text"
-                  value={notes}
-                  disabled={analyzing}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Optional: opponent division, manager name, or specific key threat"
-                  className="mt-2 min-h-[44px] w-full rounded-xl border border-line bg-muted/60 px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent disabled:opacity-60"
-                />
-              </div>
-
-              {error && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-500/35 dark:bg-red-950/40 dark:text-red-200"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{error}</span>
-                </div>
-              )}
-
-              <div className="flex flex-col items-start justify-between gap-3 border-t border-line pt-5 sm:flex-row sm:items-center">
-                <p className="text-xs text-ink-muted">
-                  Fast pre-match counter plan using{" "}
-                  <span className="font-mono font-semibold text-ink tabular-nums">
-                    {squadCount}
-                  </span>{" "}
-                  saved squad players (Super-subs prioritized).
-                </p>
-                <button
-                  type="submit"
-                  disabled={!hasEnoughPlayers || scoutImages.length === 0 || analyzing}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-hover disabled:border disabled:border-line disabled:bg-muted disabled:text-ink-muted sm:w-auto"
-                >
-                  <Crosshair className="h-4 w-4" aria-hidden="true" />
-                  <span>{analyzing ? "Scouting Opponent..." : "Run Quick Scout"}</span>
-                </button>
-              </div>
-            </form>
-          ) : (
-            <form onSubmit={handleRunFullAnalysis} className="space-y-5">
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-stretch">
-                <UploadDropzone
-                  label="Match Stats & Opponent Formation"
-                  helperText="Full-time or half-time Match Stats screen and/or opponent lineup (1 to 5 images)."
-                  files={matchStatsImages}
-                  onFilesChange={setMatchStatsImages}
-                  maxFiles={5}
-                  required
-                  compact
-                  disabled={analyzing}
-                  buttonLabel="Add match stats"
-                />
-
-                <UploadDropzone
-                  label="Gameplay & Radar Frames (Optional)"
-                  helperText="Up to 3 in-game frames showing build-up spacing or goals conceded."
-                  files={gameplayImages}
-                  onFilesChange={setGameplayImages}
-                  maxFiles={3}
-                  compact
-                  disabled={analyzing}
-                  buttonLabel="Add gameplay"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="match-notes-input" className="block text-sm font-medium text-ink">
-                  Match Context Notes (Optional)
-                </label>
-                <textarea
-                  id="match-notes-input"
-                  rows={2}
-                  value={notes}
-                  disabled={analyzing}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Optional: scoreline, opponent formation, or recurring defensive gap"
-                  className="mt-2 w-full rounded-xl border border-line bg-muted/60 px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent disabled:opacity-60"
-                />
-              </div>
-
-              {error && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-500/35 dark:bg-red-950/40 dark:text-red-200"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{error}</span>
-                </div>
-              )}
-
-              <div className="flex flex-col items-start justify-between gap-3 border-t border-line pt-5 sm:flex-row sm:items-center">
-                <p className="text-xs text-ink-muted">
-                  Context attached:{" "}
-                  <span className="font-mono font-semibold text-ink tabular-nums">
-                    {squadCount}
-                  </span>{" "}
-                  saved squad players sent to Gemini Vision.
-                </p>
-                <button
-                  type="submit"
-                  disabled={!hasEnoughPlayers || matchStatsImages.length === 0 || analyzing}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-accent-contrast transition-colors hover:bg-accent-hover disabled:border disabled:border-line disabled:bg-muted disabled:text-ink-muted sm:w-auto"
-                >
-                  <ClipboardList className="h-4 w-4" aria-hidden="true" />
-                  <span>{analyzing ? "Analyzing Match..." : "Run Tactical Analysis"}</span>
-                </button>
-              </div>
-            </form>
-          )}
+      {!squadReady && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <span>
+            Skuad lokal saat ini berisi <strong>{squadCount}</strong> pemain. Tambahkan minimal{" "}
+            <strong>{11 - squadCount}</strong> pemain lagi di My Squad agar AI menyusun Starting XI dari pemain Anda.
+          </span>
+          <button
+            type="button"
+            onClick={onOpenSquad}
+            className="inline-flex min-h-[44px] items-center rounded-full bg-ink px-4 text-xs font-semibold text-white"
+          >
+            Buka My Squad
+          </button>
         </div>
       )}
 
-      {/* Live Capture Modal */}
+      {error && (
+        <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* 2-Column Split matching 04_Match_Analyzer */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* LEFT COLUMN: 2 Dashed Dropzones (ZERO duplicate CTA button!) */}
+        <div className="flex flex-col gap-4 lg:col-span-5">
+          <CleanDashedDropzone
+            id="match-stats-upload"
+            title="Screenshot Match Stats"
+            description="Unggah layar statistik akhir laga atau half-time (PNG, JPG)"
+            icon={Upload}
+            files={statsFiles}
+            onFilesChange={setStatsFiles}
+            onOpenCamera={() => setCaptureTarget("stats")}
+            maxFiles={5}
+            disabled={analyzing}
+          />
+
+          <CleanDashedDropzone
+            id="opponent-formation-upload"
+            title="Formasi Lawan"
+            description="Foto Game Plan lawan atau momen radar in-game (opsional)"
+            icon={LayoutGrid}
+            files={opponentFiles}
+            onFilesChange={setOpponentFiles}
+            onOpenCamera={() => setCaptureTarget("opponent")}
+            maxFiles={3}
+            disabled={analyzing}
+          />
+
+          <div>
+            <label htmlFor="analyzer-notes" className="sr-only">
+              Catatan tambahan pertandingan (opsional)
+            </label>
+            <input
+              id="analyzer-notes"
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              disabled={analyzing}
+              placeholder="Catatan singkat laga (opsional, misal: Lawan 4-2-1-3 Possession)..."
+              className="min-h-[44px] w-full rounded-xl border border-line bg-surface px-4 text-xs text-ink placeholder:text-ink-muted focus:border-accent"
+            />
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN: AI Tactical Diagnosis Card */}
+        <section
+          aria-label="Hasil Diagnosis Taktik AI"
+          className="panel flex flex-col justify-between p-6 lg:col-span-7"
+        >
+          {analyzing ? (
+            <div role="status" aria-live="polite" className="flex flex-1 flex-col items-center justify-center py-16 text-center">
+              <div className="h-9 w-9 animate-spin rounded-full border-2 border-line border-t-accent" />
+              <p className="mt-4 text-sm font-semibold text-ink">
+                Menganalisis screenshot dengan konteks {squadCount} pemain skuad Anda...
+              </p>
+              <p className="mt-1 text-xs text-ink-muted">
+                Menyusun rekomendasi Team Playstyle, formasi penangkal, dan Starting XI.
+              </p>
+            </div>
+          ) : activeReport ? (
+            <div className="space-y-5">
+              {/* Matchup Comparison Bar: Lawan vs Skuad Kamu */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-4 py-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-[#EF4444]" aria-hidden="true" />
+                  <span className="font-semibold text-[#991B1B]">Lawan</span>
+                  <span className="font-mono font-bold text-ink">
+                    {activeReport.notes ? activeReport.notes.slice(0, 26) : "4-2-1-3 Possession"}
+                  </span>
+                </div>
+
+                <span className="rounded-full border border-line bg-surface px-2.5 py-0.5 font-mono text-[11px] font-bold text-ink-muted">
+                  VS
+                </span>
+
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-accent-dark">Skuad Kamu</span>
+                  <span className="font-mono font-bold text-ink">
+                    {diagnosisFormation}{" "}
+                    {diagnosisPlaystyle === "Long Ball Counter" ? "LBC" : diagnosisPlaystyle}
+                  </span>
+                  <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
+                </div>
+              </div>
+
+              {/* Mint Team Playstyle Recommendation Banner */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-pitch px-5 py-4">
+                <div>
+                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-accent-dark">
+                    REKOMENDASI TEAM PLAYSTYLE
+                  </p>
+                  <h2 className="mt-0.5 text-[21px] font-bold tracking-tight text-ink">
+                    {diagnosisPlaystyle}
+                  </h2>
+                </div>
+                <span className="inline-flex items-center rounded-full bg-accent-dark px-3 py-1 text-xs font-semibold text-white">
+                  Counter Optimal
+                </span>
+              </div>
+
+              {/* Root Cause Diagnosis */}
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-semibold text-ink">Ringkasan Penyebab Kebuntuan Laga</h3>
+                <p className="text-[13px] leading-relaxed text-[#475569]">{diagnosisSummary}</p>
+              </div>
+
+              <hr className="border-muted" />
+
+              {/* 3 Numbered Actionable Tips */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-ink">
+                    3 Poin Perbaikan (Actionable Tips)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={onOpenPitch}
+                    className="inline-flex min-h-[44px] items-center rounded-full px-3 text-xs font-semibold text-accent-dark hover:bg-pitch"
+                  >
+                    Lihat Starting XI di Pitch &rsaquo;
+                  </button>
+                </div>
+
+                <ol className="space-y-3">
+                  {diagnosisTips.slice(0, 3).map((tip, idx) => (
+                    <li key={idx} className="flex items-start gap-3">
+                      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-pitch font-mono text-[11.5px] font-bold text-accent-dark">
+                        0{idx + 1}
+                      </span>
+                      <p className="pt-0.5 text-[13px] leading-relaxed text-ink">{tip}</p>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center py-12 text-center">
+              <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-pitch text-accent-dark">
+                <LayoutGrid className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <h2 className="mt-4 text-base font-semibold text-ink">
+                Siap Mendiagnosis Pertandingan Anda
+              </h2>
+              <p className="mt-1.5 max-w-md text-xs leading-relaxed text-ink-muted">
+                Unggah screenshot <strong>Match Stats</strong> atau <strong>Formasi Lawan</strong> di
+                kolom kiri lalu klik tombol <strong>Analisis Pertandingan</strong> di pojok kanan
+                bawah. Hasil rekomendasi Team Playstyle, formasi penangkal, dan 3 poin perbaikan
+                taktik akan muncul di sini.
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
+
       <LiveCaptureModal
         open={Boolean(captureTarget)}
         onClose={() => setCaptureTarget(null)}
-        onCaptureFiles={handleCapturedFiles}
-        singleShot={captureTarget === "scout"}
-        targetLabel={
-          captureTarget === "scout"
-            ? "Opponent Pre-Match Game Plan"
-            : captureTarget === "gameplay"
-              ? "Gameplay & Radar Frame"
-              : "Match Stats Screenshot"
-        }
+        onCaptureFiles={(incoming) => {
+          if (captureTarget === "stats") {
+            setStatsFiles((prev) => [...prev, ...incoming].slice(0, 5));
+          } else {
+            setOpponentFiles((prev) => [...prev, ...incoming].slice(0, 3));
+          }
+        }}
+        targetLabel={captureTarget === "stats" ? "Screenshot Match Stats" : "Formasi Lawan"}
       />
-
-      {/* Loading Indicator */}
-      {analyzing && (
-        <section role="status" aria-live="polite" className="panel p-6">
-          <p className="text-sm font-semibold text-ink">
-            {mode === "quick_scout"
-              ? `Building rapid counter-tactic from your ${squadCount}-player squad...`
-              : `Analyzing match screenshots against your ${squadCount}-player squad...`}
-          </p>
-          <p className="mt-1 text-xs text-ink-muted">
-            Evaluating opponent weaknesses, line playstyle synergy, Starting XI, and 4 to 5
-            Super-Sub bench roles.
-          </p>
-        </section>
-      )}
-
-      {/* Active Report or Empty Guidance */}
-      {activeReport ? (
-        <AnalysisReportView report={activeReport} onReportUpdated={onReportUpdated} />
-      ) : (
-        !analyzing && (
-          <section className="panel p-6">
-            <h2 className="text-sm font-semibold text-ink">No match report loaded</h2>
-            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-muted">
-              Use Quick Scout before kick-off or upload Match Stats screenshots above to generate a
-              diagnosis, counter-formation, interactive 2D tactical pitch, and Super-Sub plan.
-            </p>
-          </section>
-        )
-      )}
     </div>
   );
 }

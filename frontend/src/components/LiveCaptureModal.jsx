@@ -393,7 +393,7 @@ export default function LiveCaptureModal({
             onClick={() => startRearCamera("environment")}
             className="flex min-h-[64px] w-full items-center gap-3.5 rounded-xl border border-line bg-muted/60 p-4 text-left transition-colors hover:border-accent hover:bg-accent-soft"
           >
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-contrast">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-ink text-white">
               <Camera className="h-5 w-5" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
@@ -411,7 +411,7 @@ export default function LiveCaptureModal({
             className="flex min-h-[64px] w-full items-center gap-3.5 rounded-xl border border-line bg-muted/60 p-4 text-left transition-colors hover:border-accent hover:bg-accent-soft"
           >
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink">
-              <Smartphone className="h-5 w-5 text-accent" aria-hidden="true" />
+              <Smartphone className="h-5 w-5 text-accent-dark" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-ink">
@@ -431,7 +431,7 @@ export default function LiveCaptureModal({
             className="flex min-h-[64px] w-full items-center gap-3.5 rounded-xl border border-line bg-muted/60 p-4 text-left transition-colors hover:border-accent hover:bg-accent-soft disabled:opacity-50"
           >
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink">
-              <Monitor className="h-5 w-5 text-accent" aria-hidden="true" />
+              <Monitor className="h-5 w-5 text-accent-dark" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-ink">
@@ -447,7 +447,7 @@ export default function LiveCaptureModal({
         {errorMessage && (
           <p
             role="alert"
-            className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/40 dark:text-amber-200"
+            className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950"
           >
             {errorMessage}
           </p>

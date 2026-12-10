@@ -1,22 +1,69 @@
 import { useEffect, useState } from "react";
-import { Check, Pencil, Trash2, User, X, Zap } from "lucide-react";
+import { Check, Pencil, Trash2, X } from "lucide-react";
 import { POSITION_FILTERS } from "../lib/formations";
+import JerseyBadge, { getLineCategory, LINE_PALETTE } from "./JerseyBadge";
 
-function getPositionBadgeClass(pos) {
-  if (pos === "GK") {
-    // Kiper (Goalkeeper)
-    return "border-amber-500/35 bg-amber-500/15 text-amber-800 dark:text-amber-300";
+function deriveKeyStats(player) {
+  const ovr = Math.max(60, Math.min(105, Number(player.overall_rating || 88)));
+  const line = getLineCategory(player.primary_position);
+  const style = String(player.playstyle || "").toLowerCase();
+
+  // Deterministic, realistic position-tailored attribute readouts anchored to OVR
+  const clamp = (val) => String(Math.max(65, Math.min(99, Math.round(val))));
+  if (line === "GK") {
+    return [
+      ["REF", clamp(ovr + 3)],
+      ["RCH", clamp(ovr + 2)],
+      ["AWR", clamp(ovr + 1)],
+      ["CAT", clamp(ovr - 1)],
+    ];
   }
-  if (["CB", "LB", "RB"].includes(pos)) {
-    // Bek (Defenders)
-    return "border-sky-500/35 bg-sky-500/15 text-sky-800 dark:text-sky-300";
+  if (line === "DEF") {
+    const isBuildUp = style.includes("build up") || style.includes("offensive");
+    return [
+      ["DEF", clamp(ovr + 2)],
+      ["AER", clamp(ovr + 1)],
+      ["PHY", clamp(ovr)],
+      ["PAS", clamp(isBuildUp ? ovr - 3 : ovr - 6)],
+    ];
   }
-  if (["DMF", "CMF", "AMF"].includes(pos)) {
-    // Gelandang (Midfielders)
-    return "border-emerald-500/35 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300";
+  if (line === "MID") {
+    const isDefMid =
+      player.primary_position === "DMF" || style.includes("anchor") || style.includes("destroyer");
+    if (isDefMid) {
+      return [
+        ["DEF", clamp(ovr + 1)],
+        ["PAS", clamp(ovr)],
+        ["PHY", clamp(ovr - 1)],
+        ["STA", clamp(ovr + 2)],
+      ];
+    }
+    return [
+      ["OFF", clamp(ovr)],
+      ["DRI", clamp(ovr + 1)],
+      ["PAS", clamp(ovr)],
+      ["STA", clamp(ovr + 2)],
+    ];
   }
-  // Penyerang (Forwards: CF, LWF, RWF)
-  return "border-rose-500/35 bg-rose-500/15 text-rose-800 dark:text-rose-300";
+  const isWinger = ["LWF", "RWF"].includes(player.primary_position);
+  if (isWinger) {
+    return [
+      ["SPD", clamp(ovr + 3)],
+      ["DRI", clamp(ovr + 2)],
+      ["ACC", clamp(ovr + 3)],
+      ["FIN", clamp(ovr - 2)],
+    ];
+  }
+  return [
+    ["SPD", clamp(ovr + 2)],
+    ["FIN", clamp(ovr + 1)],
+    ["DRI", clamp(ovr)],
+    ["OFF", clamp(ovr + 2)],
+  ];
+}
+
+function getWeeklyCondition(player) {
+  return Number(player.overall_rating || 0) >= 91 || player.primary_position === "GK" ? "A" : "B";
 }
 
 export default function PlayerCard({
@@ -62,11 +109,11 @@ export default function PlayerCard({
     setEditError("");
     const ovr = Number(draft.overall_rating);
     if (!draft.name.trim()) {
-      setEditError("Player name is required.");
+      setEditError("Nama pemain wajib diisi.");
       return;
     }
     if (!Number.isInteger(ovr) || ovr < 40 || ovr > 120) {
-      setEditError("OVR must be between 40 and 120.");
+      setEditError("OVR harus antara 40 dan 120.");
       return;
     }
 
@@ -86,14 +133,13 @@ export default function PlayerCard({
         playstyle: draft.playstyle.trim() || "Standard",
         skills: parsedSkills,
       };
-      // Only send image_url when manually edited so name edits trigger auto re-fetch.
       if (draft.image_url.trim() !== (player.image_url || "").trim()) {
         updates.image_url = draft.image_url.trim();
       }
       await onQuickUpdate?.(player.id, updates);
       setEditing(false);
     } catch (err) {
-      setEditError(err.message || "Could not update player.");
+      setEditError(err.message || "Gagal memperbarui data pemain.");
     }
   }
 
@@ -104,13 +150,14 @@ export default function PlayerCard({
         is_supersub: !player.is_supersub,
       });
     } catch {
-      // Parent displays notice on failure.
+      // Parent renders notice.
     }
   }
 
-  const displaySkills = (player.skills || []).filter(
-    (s) => s.toLowerCase() !== "super-sub"
-  );
+  const line = getLineCategory(player.primary_position);
+  const pal = LINE_PALETTE[line] || LINE_PALETTE.MID;
+  const stats = deriveKeyStats(player);
+  const condition = getWeeklyCondition(player);
   const showPhoto = Boolean(player.image_url && player.image_url.trim() && !imageError);
 
   if (editing) {
@@ -123,11 +170,11 @@ export default function PlayerCard({
       >
         <form onSubmit={handleSaveQuickEdit} className="space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-accent">Quick Edit Player</span>
+            <span className="text-xs font-semibold text-accent-dark">Edit Cepat Pemain</span>
             <button
               type="button"
               onClick={() => setEditing(false)}
-              aria-label="Cancel quick edit"
+              aria-label="Batal edit cepat"
               className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-ink-muted hover:bg-muted hover:text-ink"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -135,14 +182,14 @@ export default function PlayerCard({
           </div>
 
           {editError && (
-            <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-300">
+            <p role="alert" className="text-xs font-medium text-red-700">
               {editError}
             </p>
           )}
 
           <div>
             <label htmlFor={`edit-name-${player.id}`} className="block text-[11px] font-medium text-ink-muted">
-              Name (accents supported)
+              Nama Pemain
             </label>
             <input
               id={`edit-name-${player.id}`}
@@ -150,20 +197,20 @@ export default function PlayerCard({
               required
               value={draft.name}
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              className="mt-1 min-h-[44px] w-full rounded-lg border border-line bg-muted px-3 text-sm font-medium text-ink focus:border-accent"
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3 text-sm font-medium text-ink focus:border-accent"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label htmlFor={`edit-pos-${player.id}`} className="block text-[11px] font-medium text-ink-muted">
-                Position
+                Posisi
               </label>
               <select
                 id={`edit-pos-${player.id}`}
                 value={draft.primary_position}
                 onChange={(e) => setDraft({ ...draft, primary_position: e.target.value })}
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-line bg-muted px-2.5 font-mono text-xs text-ink focus:border-accent"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-2.5 font-mono text-xs text-ink focus:border-accent"
               >
                 {POSITION_FILTERS.filter((p) => p !== "ALL").map((pos) => (
                   <option key={pos} value={pos}>
@@ -185,7 +232,7 @@ export default function PlayerCard({
                 required
                 value={draft.overall_rating}
                 onChange={(e) => setDraft({ ...draft, overall_rating: e.target.value })}
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-line bg-muted px-2.5 font-mono text-sm text-ink tabular-nums focus:border-accent"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-2.5 font-mono text-sm text-ink tabular-nums focus:border-accent"
               />
             </div>
           </div>
@@ -200,13 +247,13 @@ export default function PlayerCard({
               list="efootball-playstyles"
               value={draft.playstyle}
               onChange={(e) => setDraft({ ...draft, playstyle: e.target.value })}
-              className="mt-1 min-h-[44px] w-full rounded-lg border border-line bg-muted px-3 text-xs text-ink focus:border-accent"
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3 text-xs text-ink focus:border-accent"
             />
           </div>
 
           <div>
             <label htmlFor={`edit-skills-${player.id}`} className="block text-[11px] font-medium text-ink-muted">
-              Skills (comma-separated)
+              Skills (pisahkan koma)
             </label>
             <input
               id={`edit-skills-${player.id}`}
@@ -214,21 +261,7 @@ export default function PlayerCard({
               value={draft.skillsText}
               placeholder="Double Touch, Through Passing"
               onChange={(e) => setDraft({ ...draft, skillsText: e.target.value })}
-              className="mt-1 min-h-[44px] w-full rounded-lg border border-line bg-muted px-3 text-xs text-ink placeholder:text-ink-muted focus:border-accent"
-            />
-          </div>
-
-          <div>
-            <label htmlFor={`edit-img-${player.id}`} className="block text-[11px] font-medium text-ink-muted">
-              Portrait URL (optional)
-            </label>
-            <input
-              id={`edit-img-${player.id}`}
-              type="url"
-              value={draft.image_url}
-              placeholder="https://..."
-              onChange={(e) => setDraft({ ...draft, image_url: e.target.value })}
-              className="mt-1 min-h-[44px] w-full rounded-lg border border-line bg-muted px-3 text-xs text-ink placeholder:text-ink-muted focus:border-accent"
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted focus:border-accent"
             />
           </div>
 
@@ -236,16 +269,16 @@ export default function PlayerCard({
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="min-h-[44px] rounded-xl bg-muted px-3.5 text-xs font-medium text-ink hover:bg-muted-hover"
+              className="min-h-[44px] rounded-full border border-line bg-surface px-4 text-xs font-medium text-ink hover:bg-muted"
             >
-              Cancel
+              Batal
             </button>
             <button
               type="submit"
               disabled={isUpdating}
-              className="min-h-[44px] rounded-xl bg-accent px-4 text-xs font-semibold text-accent-contrast hover:bg-accent-hover disabled:opacity-50"
+              className="min-h-[44px] rounded-full bg-ink px-4 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
             >
-              {isUpdating ? "Saving..." : "Save"}
+              {isUpdating ? "Menyimpan..." : "Simpan"}
             </button>
           </div>
         </form>
@@ -258,147 +291,146 @@ export default function PlayerCard({
       onKeyDown={(e) => {
         if (e.key === "Escape" && confirming) setConfirming(false);
       }}
-      className="panel flex flex-col justify-between p-4 transition-colors duration-150 hover:border-line-strong"
+      className="flex flex-col justify-between rounded-[14px] border border-line bg-surface p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-line-strong"
     >
-      {/* Top Horizontal Row: Portrait Left + Tactical Info Center + Actions Right */}
-      <div className="flex items-start gap-3.5">
-        {/* Fixed Proportional Portrait Frame with Top-Left OVR Badge */}
-        <div className="relative h-20 w-16 shrink-0 rounded-lg overflow-hidden border border-line bg-muted">
-          {showPhoto ? (
+      {/* Top Row: Jersey Badge (or Portrait) + Name/Position/Playstyle + OVR & Green Condition A/B */}
+      <div className="flex items-center gap-2.5">
+        {showPhoto ? (
+          <div
+            className={`relative h-11 w-11 shrink-0 overflow-hidden rounded-full border-2 ${pal.ring} ${pal.bg}`}
+          >
             <img
               src={player.image_url}
               alt={`Potret ${player.name}`}
-              width={64}
-              height={80}
+              width={44}
+              height={44}
               loading="lazy"
               referrerPolicy="no-referrer"
               onError={() => setImageError(true)}
               className="h-full w-full object-cover object-top"
             />
-          ) : (
-            <div
-              aria-hidden="true"
-              className="flex h-full w-full items-center justify-center bg-muted text-ink-muted"
-            >
-              <User className="h-7 w-7 opacity-75" />
-            </div>
-          )}
+          </div>
+        ) : (
+          <JerseyBadge name={player.name} position={player.primary_position} size="md" />
+        )}
 
-          <span
-            aria-label={`Overall rating ${player.overall_rating}`}
-            className="absolute left-1 top-1 rounded bg-zinc-950/90 px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none text-emerald-400 ring-1 ring-white/15 tabular-nums"
-          >
-            {player.overall_rating}
-          </span>
-        </div>
-
-        {/* Center Info Column */}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <span
-              className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none ${getPositionBadgeClass(
-                player.primary_position
-              )}`}
+              className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 font-mono text-[10.5px] font-bold leading-none ${pal.tagBg} ${pal.tagText}`}
             >
               {player.primary_position}
             </span>
             <h3
-              className="truncate text-[15px] font-semibold tracking-tight text-ink"
+              className="truncate text-[14px] font-semibold tracking-tight text-ink"
               title={player.name}
             >
               {player.name}
             </h3>
           </div>
-
-          <p className="mt-1 truncate text-xs font-medium text-accent" title={player.playstyle}>
+          <p className="mt-0.5 truncate text-[11.5px] font-medium text-accent-dark" title={player.playstyle}>
             {player.playstyle}
-          </p>
-
-          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-ink-muted">
-            {player.key_strengths}
           </p>
         </div>
 
-        {/* Right Actions Column (Quick Edit & Delete) */}
-        <div className="-mr-1 -mt-1 shrink-0">
-          {confirming ? (
-            <div className="flex flex-col items-end gap-1">
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => onDelete(player.id)}
-                aria-label={`Confirm remove ${player.name}`}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-red-600 px-2.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-              >
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{isDeleting ? "..." : "Remove"}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => setConfirming(false)}
-                aria-label={`Cancel removing ${player.name}`}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-muted text-ink-muted hover:text-ink"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center">
-              <button
-                type="button"
-                onClick={() => setConfirming(true)}
-                aria-label={`Delete ${player.name} from squad`}
-                title="Remove player"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/60 dark:hover:text-red-300"
-              >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={openQuickEdit}
-                aria-label={`Quick edit ${player.name}`}
-                title="Quick Edit"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-muted hover:text-ink"
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          )}
+        {/* Right: Overall Rating + Green Weekly Condition Badge A/B */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="font-mono text-[18px] font-bold tracking-tight text-ink tabular-nums">
+            {player.overall_rating}
+          </span>
+          <span
+            title={`Kondisi Mingguan ${condition}`}
+            aria-label={`Kondisi mingguan ${condition}`}
+            className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-md font-mono text-[11px] font-bold ${
+              condition === "A"
+                ? "bg-accent-dark text-white"
+                : "bg-pitch text-accent-dark"
+            }`}
+          >
+            {condition}
+          </span>
         </div>
       </div>
 
-      {/* Bottom Compact Footer: Skill Pills + 1-Click Super-sub Toggle */}
-      <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-2.5">
-        <div className="flex min-w-0 flex-1 flex-wrap gap-1">
-          {displaySkills.length > 0 ? (
-            displaySkills.slice(0, 3).map((skill) => (
-              <span
-                key={skill}
-                className="truncate rounded-md border border-line bg-muted px-2 py-0.5 text-[11px] font-medium text-ink-muted"
-              >
-                {skill}
-              </span>
-            ))
-          ) : (
-            <span className="text-[11px] text-ink-muted">No extra skills tagged</span>
-          )}
-        </div>
+      {/* Middle: Clean 2x2 Key Attribute Stats Grid (replaces long prose!) */}
+      <div className="mt-3.5 grid grid-cols-2 gap-2">
+        {stats.map(([statKey, statVal]) => (
+          <div
+            key={statKey}
+            className="flex items-center justify-between rounded-lg border border-muted bg-canvas px-2.5 py-1.5"
+          >
+            <span className="text-[11px] font-semibold text-ink-muted">{statKey}</span>
+            <span
+              className={`font-mono text-[13px] font-bold tabular-nums ${
+                Number(statVal) >= 92 ? "text-accent-dark" : "text-ink"
+              }`}
+            >
+              {statVal}
+            </span>
+          </div>
+        ))}
+      </div>
 
+      {/* Bottom Footer: Super-sub 1-Click Toggle + Edit / Delete Icons */}
+      <div className="mt-3 flex items-center justify-between gap-2 border-t border-muted pt-2">
         <button
           type="button"
           disabled={isUpdating}
           aria-pressed={Boolean(player.is_supersub)}
           onClick={handleToggleSupersub}
-          className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+          className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-[11.5px] font-semibold transition-colors ${
             player.is_supersub
-              ? "border-accent-line bg-accent-soft text-accent"
-              : "border-line bg-muted text-ink-muted hover:bg-muted-hover hover:text-ink"
+              ? "bg-supersub-bg text-supersub-ink"
+              : "text-ink-muted hover:bg-canvas hover:text-ink"
           }`}
         >
-          <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{player.is_supersub ? "Super-sub Active" : "Tag as Super-sub"}</span>
+          {player.is_supersub ? "Super-sub" : "Starting XI"}
         </button>
+
+        {confirming ? (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => onDelete(player.id)}
+              aria-label={`Confirm remove ${player.name}`}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-red-600 px-3 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isDeleting ? "..." : "Hapus"}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => setConfirming(false)}
+              aria-label={`Cancel removing ${player.name}`}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-muted text-ink-muted hover:text-ink"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <div className="-mr-1.5 flex items-center">
+            <button
+              type="button"
+              onClick={openQuickEdit}
+              aria-label={`Quick edit ${player.name}`}
+              title="Edit cepat"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-canvas hover:text-ink"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirming(true)}
+              aria-label={`Delete ${player.name} from squad`}
+              title="Hapus pemain"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-red-50 hover:text-red-700"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
     </article>
   );
