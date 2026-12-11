@@ -10,6 +10,15 @@ export function getApiBaseUrl() {
   return `${protocol}//${hostname}:${API_PORT}`;
 }
 
+export function resolveMediaUrl(url) {
+  const cleaned = String(url || "").trim();
+  if (!cleaned) return "";
+  if (cleaned.startsWith("/")) {
+    return `${getApiBaseUrl()}${cleaned}`;
+  }
+  return cleaned;
+}
+
 async function parseResponse(response) {
   let payload = null;
   try {
@@ -79,10 +88,22 @@ export async function quickUpdatePlayer(playerId, updates) {
   );
 }
 
-export async function refreshSquadImages() {
+export async function refreshSquadImages({ force = false } = {}) {
+  const qs = force ? "?force=true" : "";
   return parseResponse(
-    await fetch(`${getApiBaseUrl()}/api/squad/refresh-images`, {
+    await fetch(`${getApiBaseUrl()}/api/squad/refresh-images${qs}`, {
       method: "POST",
+    })
+  );
+}
+
+export async function uploadPlayerAvatar(playerId, file) {
+  const formData = new FormData();
+  formData.append("file", file);
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/squad/${playerId}/avatar`, {
+      method: "POST",
+      body: formData,
     })
   );
 }

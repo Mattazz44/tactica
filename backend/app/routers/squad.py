@@ -26,7 +26,12 @@ from app.services.gemini_service import (
     normalize_skills_and_supersub,
     validate_and_prepare_image,
 )
-from app.services.image_search_service import fetch_player_image, prime_full_name_cache
+from app.services.image_search_service import (
+    cache_player_avatar,
+    fetch_player_image,
+    prime_full_name_cache,
+    save_uploaded_avatar,
+)
 
 router = APIRouter(prefix="/api/squad", tags=["squad"])
 
@@ -102,8 +107,11 @@ async def _populate_missing_player_images(players: list[Player]) -> int:
 
     async def _fetch_one(record: Player) -> tuple[Player, str | None]:
         async with semaphore:
-            url = await fetch_player_image(record.name)
-            return record, url
+            remote_url = await fetch_player_image(record.name)
+            if not remote_url:
+                return record, None
+            cached_url = await cache_player_avatar(record.name, remote_url)
+            return record, cached_url or remote_url
 
     results = await asyncio.gather(*(_fetch_one(p) for p in missing))
     updated = 0
@@ -178,22 +186,35 @@ async def upload_squad_screenshots(
         db.refresh(record)
 
     squad_total = db.execute(select(func.count(Player.id))).scalar_one()
+    no_name_warning = any(not getattr(item, "name_text_visible", True) for item in extracted)
+    uncertain_players = [
+        item.name
+        for item in extracted
+        if not getattr(item, "name_text_visible", True) and getattr(item, "confidence", "high") != "high"
+    ]
 
     return SquadUploadResponse(
         created_count=created_count,
         updated_count=updated_count,
         squad_total=squad_total,
+        no_name_warning=no_name_warning,
+        uncertain_players=uncertain_players,
         extracted_players=[PlayerOut.model_validate(p) for p in saved_players],
     )
 
 
 @router.post("/refresh-images", response_model=SquadRefreshImagesResponse, status_code=status.HTTP_200_OK)
 async def refresh_missing_player_images(
+    force: bool = Query(default=False, description="When true, re-fetch and locally cache portraits for all players."),
     db: Session = Depends(get_db),
 ) -> SquadRefreshImagesResponse:
     all_players = list(
         db.execute(select(Player).order_by(Player.overall_rating.desc(), Player.name.asc())).scalars().all()
     )
+    if force:
+        for p in all_players:
+            if p.image_url and not p.image_url.startswith("/api/avatars/"):
+                p.image_url = None
     missing = [p for p in all_players if not (p.image_url and p.image_url.strip())]
     updated_count = await _populate_missing_player_images(missing)
 
@@ -232,7 +253,7 @@ async def upsert_single_player(
     if not (record.image_url and record.image_url.strip()):
         fetched_url = await fetch_player_image(record.name)
         if fetched_url:
-            record.image_url = fetched_url
+            record.image_url = await cache_player_avatar(record.name, fetched_url) or fetched_url
 
     db.commit()
     db.refresh(record)
@@ -280,10 +301,17 @@ async def quick_update_player(
 
     if payload.image_url is not None:
         cleaned_img = payload.image_url.strip()
-        player.image_url = cleaned_img or None
+        if cleaned_img:
+            player.image_url = await cache_player_avatar(player.name, cleaned_img) or cleaned_img
+        else:
+            player.image_url = None
     elif name_changed:
         fetched_url = await fetch_player_image(player.name)
-        player.image_url = fetched_url
+        player.image_url = (
+            await cache_player_avatar(player.name, fetched_url) or fetched_url
+            if fetched_url
+            else None
+        )
 
     if payload.skills is not None or payload.is_supersub is not None:
         base_skills = payload.skills if payload.skills is not None else player.skills
@@ -349,6 +377,28 @@ def list_squad_players(
         position_counts=position_counts,
         players=[PlayerOut.model_validate(p) for p in filtered],
     )
+
+
+@router.post("/{player_id}/avatar", response_model=PlayerOut, status_code=status.HTTP_200_OK)
+async def upload_player_avatar(
+    player_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+) -> PlayerOut:
+    player = db.get(Player, player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail=f"Player with id {player_id} was not found.")
+
+    raw_bytes = await file.read()
+    try:
+        avatar_url = await asyncio.to_thread(save_uploaded_avatar, player.name, raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    player.image_url = avatar_url
+    db.commit()
+    db.refresh(player)
+    return PlayerOut.model_validate(player)
 
 
 @router.delete("/{player_id}", response_model=PlayerDeleteResponse)

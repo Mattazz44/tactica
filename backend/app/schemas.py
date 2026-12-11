@@ -29,6 +29,7 @@ MatchOutcomeType = Literal["Win", "Draw", "Loss"]
 AnalysisModeType = Literal["full", "quick_scout"]
 LiveFormGrade = Literal["A", "B", "C", "D", "E"]
 HalfTimeMatchState = Literal["winning", "drawing", "losing"]
+RecognitionConfidence = Literal["high", "medium", "low"]
 
 
 class ExtractedPlayer(BaseModel):
@@ -57,11 +58,69 @@ class ExtractedPlayer(BaseModel):
     key_strengths: str = Field(
         description="One concise sentence summarizing the player's main tactical strengths."
     )
+    name_text_visible: bool = Field(
+        default=True,
+        description="True only if the player's name letters are physically printed on the screenshot.",
+    )
+    confidence: RecognitionConfidence = Field(
+        default="high",
+        description="Confidence in player identity: high, medium, or low.",
+    )
+
+
+class ClueExtractedPlayer(BaseModel):
+    """Clue-first Gemini schema: forces inspection of club crest, flag, card border, and appearance BEFORE outputting name."""
+
+    overall_rating: int = Field(description="Player OVR integer printed on the card, typically 60 to 110.")
+    primary_position: PrimaryPosition = Field(
+        description="Primary playing position mapped strictly to CF, LWF, RWF, AMF, CMF, DMF, LB, RB, CB, or GK."
+    )
+    card_border_clue: str = Field(
+        default="",
+        description="Card rarity/border seen on screen (e.g. Epic Gold, POTW Green, Show Time/Highlight Purple-Blue, Standard).",
+    )
+    club_or_nation_clue: str = Field(
+        default="",
+        description="Exact club crest letters (e.g. MRC=Real Madrid, MDR=Atletico Madrid, AC Milan, Bayern) or exact country flag visible at bottom-left of the card.",
+    )
+    visual_appearance_clue: str = Field(
+        default="",
+        description="Brief visual traits: hair color/style, jersey color, Captain C badge if shown.",
+    )
+    name_text_visible: bool = Field(
+        default=True,
+        description="True ONLY if the player's name text is physically printed on the screenshot. False on Game Plan pitch cards that only show portraits.",
+    )
+    name: str = Field(
+        description="Exact real professional footballer full name matching ALL clues above (never contradict the visible club crest or country flag)."
+    )
+    confidence: RecognitionConfidence = Field(
+        default="high",
+        description="Honest identity certainty: high (printed name or unmistakable match), medium (likely match from face/crest), or low (uncertain small face without printed text).",
+    )
+    playstyle: str = Field(
+        description="eFootball player playstyle such as Goal Poacher, Anchor Man, Build Up, or Destroyer."
+    )
+    skills: list[str] = Field(
+        default_factory=list,
+        description="2 to 5 authentic eFootball player skills visible or signature to this card.",
+    )
+    is_supersub: bool = Field(
+        default=False,
+        description="True if Super-sub is visible or signature to the card.",
+    )
+    live_form: LiveFormGrade = Field(
+        default="B",
+        description="Weekly Live Update condition letter visible on the card (A, B, C, D, or E). Default B if not shown.",
+    )
+    key_strengths: str = Field(
+        description="One concise analytical sentence summarizing the player's main tactical strengths."
+    )
 
 
 class SquadExtractionSchema(BaseModel):
-    players: list[ExtractedPlayer] = Field(
-        description="All distinct players detected across the uploaded squad screenshots."
+    players: list[ClueExtractedPlayer] = Field(
+        description="All distinct players detected across the uploaded squad screenshots (top to bottom, left to right)."
     )
 
 
@@ -118,6 +177,8 @@ class SquadUploadResponse(BaseModel):
     created_count: int
     updated_count: int
     squad_total: int
+    no_name_warning: bool = False
+    uncertain_players: list[str] = Field(default_factory=list)
     extracted_players: list[PlayerOut]
 
 

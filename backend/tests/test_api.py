@@ -778,3 +778,88 @@ def test_scout_wishlist_recommend_halftime_and_opponent_matchups(client: TestCli
     assert matchups[0]["opponent_label"] == "4-2-1-3 Quick Counter"
     assert matchups[0]["win_rate"] == 100.0
     assert matchups[0]["best_counter_formation"] == "4-2-1-3"
+
+
+def test_wikipedia_fallback_local_webp_cache_and_custom_avatar_upload(client: TestClient, tmp_path):
+    from app.config import settings
+    from app.services.image_search_service import cache_player_avatar
+
+    class FakeResp:
+        def __init__(self, payload: dict | None = None, content: bytes = b""):
+            self._payload = payload or {}
+            self.content = content
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    png_bytes = make_test_png()
+
+    async def fake_get(self, url, params=None, headers=None, **kwargs):
+        # Layer 1 (TheSportsDB): empty for Legends
+        if "thesportsdb.com" in url:
+            return FakeResp({"player": None})
+        # Layer 2 (Wikipedia): direct title returns disambiguation, (footballer) returns valid footballer portrait
+        if "rest_v1/page/summary/Paolo_Maldini" == url.split("/api/")[-1]:
+            return FakeResp({"type": "disambiguation", "extract": "May refer to..."})
+        if "Paolo_Maldini_(footballer)" in url:
+            return FakeResp(
+                {
+                    "type": "standard",
+                    "description": "Italian former professional footballer",
+                    "thumbnail": {"source": "https://upload.wikimedia.org/wikipedia/commons/maldini.jpg"},
+                }
+            )
+        if "upload.wikimedia.org/wikipedia/commons/maldini.jpg" in url:
+            return FakeResp(content=png_bytes)
+        return FakeResp({})
+
+    with patch.object(httpx.AsyncClient, "get", new=fake_get):
+        wiki_url = asyncio.run(fetch_player_image("P. Maldini"))
+        assert wiki_url == "https://upload.wikimedia.org/wikipedia/commons/maldini.jpg"
+        cached_url = asyncio.run(cache_player_avatar("P. Maldini", wiki_url, avatars_dir=tmp_path))
+
+    assert cached_url is not None and cached_url.startswith("/api/avatars/p_maldini_")
+    assert cached_url.endswith(".webp")
+    filename = cached_url.split("/")[-1]
+    assert (tmp_path / filename).is_file()
+
+    # Serve cached avatar via FastAPI endpoint & verify traversal protection
+    prev_avatars_dir = settings.avatars_dir
+    settings.avatars_dir = tmp_path
+    try:
+        served = client.get(cached_url)
+        assert served.status_code == 200
+        assert served.headers["content-type"].startswith("image/webp")
+        assert len(served.content) > 0
+
+        bad = client.get("/api/avatars/..evil.webp")
+        assert bad.status_code == 404
+
+        # Custom portrait upload via POST /api/squad/{id}/avatar
+        with patch("app.routers.squad.fetch_player_image", new=AsyncMock(return_value=None)):
+            created = client.post(
+                "/api/squad",
+                json={
+                    "name": "P. Maldini",
+                    "overall_rating": 103,
+                    "primary_position": "CB",
+                    "playstyle": "Build Up",
+                    "key_strengths": "Legendary defensive positioning.",
+                },
+            )
+        assert created.status_code == 200
+        pid = created.json()["id"]
+
+        up = client.post(
+            f"/api/squad/{pid}/avatar",
+            files={"file": ("maldini.png", png_bytes, "image/png")},
+        )
+        assert up.status_code == 200
+        uploaded_url = up.json()["image_url"]
+        assert uploaded_url.startswith("/api/avatars/p_maldini_u_")
+        assert client.get(uploaded_url).status_code == 200
+    finally:
+        settings.avatars_dir = prev_avatars_dir

@@ -5,6 +5,7 @@ import {
   fetchSquad,
   quickUpdatePlayer,
   refreshSquadImages,
+  uploadPlayerAvatar,
   uploadSquadScreenshots,
   upsertManualPlayer,
 } from "../lib/api";
@@ -154,10 +155,22 @@ export default function SquadView({
       setUploadFiles([]);
       setUploadModalOpen(false);
       const msg = `${res.extracted_players.length} pemain berhasil diekstrak ke My Squad`;
-      setUploadNotice({
-        type: "success",
-        text: `${msg} (${res.created_count} baru, ${res.updated_count} diperbarui). Total skuad: ${res.squad_total}.`,
-      });
+      const baseSummary = `${msg} (${res.created_count} baru, ${res.updated_count} diperbarui). Total skuad: ${res.squad_total}.`;
+      if (res.no_name_warning) {
+        const checkHint =
+          res.uncertain_players && res.uncertain_players.length > 0
+            ? ` Cek cepat dengan ikon pensil untuk: ${res.uncertain_players.join(", ")}.`
+            : " Layar Game Plan tidak menampilkan teks nama, jadi cek cepat bila ada kartu POTW/langka yang perlu dikoreksi.";
+        setUploadNotice({
+          type: "warning",
+          text: `${baseSummary} Dipindai lewat visual wajah/logo klub.${checkHint} Untuk akurasi OCR 99%, gunakan screenshot Tim Saya -> Pemain.`,
+        });
+      } else {
+        setUploadNotice({
+          type: "success",
+          text: baseSummary,
+        });
+      }
       onAddNotification?.(msg);
       await loadSquad();
     } catch (err) {
@@ -175,11 +188,17 @@ export default function SquadView({
     setRefreshingPhotos(true);
     setUploadNotice(null);
     try {
-      const res = await refreshSquadImages();
+      let res = await refreshSquadImages();
+      const hasUncachedExternal = allPlayers.some(
+        (p) => p.image_url && /^https?:\/\//i.test(p.image_url)
+      );
+      if (res.checked_count === 0 && hasUncachedExternal) {
+        res = await refreshSquadImages({ force: true });
+      }
       const msg =
         res.checked_count === 0
-          ? "Seluruh pemain sudah memiliki potret terbaru."
-          : `${res.updated_count} dari ${res.checked_count} foto pemain diperbarui.`;
+          ? "Seluruh pemain sudah memiliki potret tersimpan lokal."
+          : `${res.updated_count} dari ${res.checked_count} foto pemain diperbarui & disimpan lokal.`;
       setUploadNotice({ type: "success", text: msg });
       await loadSquad();
     } catch (err) {
@@ -189,6 +208,21 @@ export default function SquadView({
       });
     } finally {
       setRefreshingPhotos(false);
+    }
+  }
+
+  async function handleUploadAvatar(playerId, file) {
+    setUpdatingId(playerId);
+    try {
+      const updated = await uploadPlayerAvatar(playerId, file);
+      setAllPlayers((prev) => prev.map((p) => (p.id === playerId ? updated : p)));
+      setUploadNotice({ type: "success", text: `Foto potret ${updated.name} berhasil disimpan.` });
+      await loadSquad();
+    } catch (err) {
+      setUploadNotice({ type: "error", text: err.message || "Gagal mengunggah foto pemain." });
+      throw err;
+    } finally {
+      setUpdatingId(null);
     }
   }
 
@@ -396,7 +430,9 @@ export default function SquadView({
           className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
             uploadNotice.type === "error"
               ? "border-red-200 bg-red-50 text-red-900"
-              : "border-accent-line bg-pitch text-ink"
+              : uploadNotice.type === "warning"
+                ? "border-amber-200 bg-amber-50 text-amber-950"
+                : "border-accent-line bg-pitch text-ink"
           }`}
         >
           <div className="flex items-start gap-2.5">
@@ -489,6 +525,7 @@ export default function SquadView({
               key={player.id}
               player={player}
               onQuickUpdate={handleQuickUpdate}
+              onUploadAvatar={handleUploadAvatar}
               onOpenSkills={(p) => setAdvisorPlayerId(p.id)}
               onDelete={handleDelete}
               isDeleting={deletingId === player.id}
@@ -530,7 +567,14 @@ export default function SquadView({
               </button>
             </div>
 
-            <div className="mt-4">
+            <div className="mt-4 rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-xs leading-relaxed text-ink-muted">
+              <strong className="font-semibold text-ink">Tip Akurasi 99%:</strong> Ambil screenshot dari menu{" "}
+              <strong className="font-semibold text-ink">Tim Saya &rarr; Pemain</strong> (ada teks nama tertulis).
+              Screenshot <strong className="font-semibold text-ink">Taktik Permainan (Game Plan)</strong> tetap
+              didukung lewat zoom logo klub &amp; wajah, lalu gunakan ikon pensil jika 1-2 pemain perlu dikoreksi.
+            </div>
+
+            <div className="mt-3">
               <UploadDropzone
                 label="Screenshot My Team / Daftar Pemain"
                 helperText="Format PNG, JPG, atau WebP. Nama pemain yang sama akan diperbarui otomatis tanpa duplikat."

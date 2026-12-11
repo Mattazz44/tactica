@@ -30,6 +30,8 @@ class Settings:
         self.google_search_cx: str = os.getenv("GOOGLE_SEARCH_CX", "").strip()
         default_db = f"sqlite:///{(BACKEND_DIR / 'tactica.db').as_posix()}"
         self.database_url: str = os.getenv("DATABASE_URL", default_db).strip() or default_db
+        default_avatars = BACKEND_DIR / "static" / "avatars"
+        self.avatars_dir: Path = Path(os.getenv("AVATARS_DIR", str(default_avatars)).strip() or str(default_avatars))
         self.backend_host: str = os.getenv("BACKEND_HOST", "0.0.0.0").strip() or "0.0.0.0"
         self.backend_port: int = int(os.getenv("BACKEND_PORT", "8000"))
 

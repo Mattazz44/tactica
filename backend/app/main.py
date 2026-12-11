@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
+import re
 import socket
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -62,6 +64,24 @@ def _detect_local_lan_ips() -> list[str]:
         pass
 
     return sorted(ips)
+
+
+_SAFE_AVATAR_FILENAME_RE = re.compile(r"^[a-z0-9_-]+\.(?:webp|png|jpg|jpeg)$")
+
+
+@app.get("/api/avatars/{filename}")
+def get_cached_avatar(filename: str) -> FileResponse:
+    if not _SAFE_AVATAR_FILENAME_RE.match(filename):
+        raise HTTPException(status_code=404, detail="Avatar not found.")
+    file_path = (settings.avatars_dir / filename).resolve()
+    base_dir = settings.avatars_dir.resolve()
+    if base_dir not in file_path.parents or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Avatar not found.")
+    return FileResponse(
+        path=file_path,
+        media_type="image/webp" if filename.endswith(".webp") else None,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.get("/api/health")

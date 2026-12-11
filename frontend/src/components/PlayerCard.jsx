@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { BookOpen, Check, Pencil, Trash2, X } from "lucide-react";
+import { BookOpen, Check, ImagePlus, Pencil, Trash2, X } from "lucide-react";
+import { resolveMediaUrl } from "../lib/api";
 import { POSITION_FILTERS } from "../lib/formations";
 import JerseyBadge, { getLineCategory, LINE_PALETTE } from "./JerseyBadge";
 
@@ -81,6 +82,7 @@ function getWeeklyCondition(player) {
 export default function PlayerCard({
   player,
   onQuickUpdate,
+  onUploadAvatar,
   onOpenSkills,
   onDelete,
   isDeleting = false,
@@ -89,6 +91,7 @@ export default function PlayerCard({
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editError, setEditError] = useState("");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [imageError, setImageError] = useState(false);
   const [draft, setDraft] = useState({
     name: player.name,
@@ -178,11 +181,28 @@ export default function PlayerCard({
     }
   }
 
+  async function handleAvatarFileChange(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !onUploadAvatar) return;
+    setEditError("");
+    setUploadingPhoto(true);
+    try {
+      await onUploadAvatar(player.id, file);
+      setImageError(false);
+    } catch (err) {
+      setEditError(err.message || "Gagal mengunggah foto pemain.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
   const line = getLineCategory(player.primary_position);
   const pal = LINE_PALETTE[line] || LINE_PALETTE.MID;
   const stats = deriveKeyStats(player);
   const condition = getWeeklyCondition(player);
-  const showPhoto = Boolean(player.image_url && player.image_url.trim() && !imageError);
+  const resolvedImageUrl = resolveMediaUrl(player.image_url);
+  const showPhoto = Boolean(resolvedImageUrl && !imageError);
 
   if (editing) {
     return (
@@ -289,6 +309,23 @@ export default function PlayerCard({
             />
           </div>
 
+          {onUploadAvatar && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-3 py-2">
+              <span className="text-[11px] font-medium text-ink-muted">Foto Potret</span>
+              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-ink transition-colors hover:bg-muted">
+                <ImagePlus className="h-3.5 w-3.5 text-accent-dark" aria-hidden="true" />
+                <span>{uploadingPhoto ? "Mengunggah..." : "Ganti Foto"}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={uploadingPhoto || isUpdating}
+                  onChange={handleAvatarFileChange}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
@@ -324,7 +361,7 @@ export default function PlayerCard({
             className={`relative h-11 w-11 shrink-0 overflow-hidden rounded-full border-2 ${pal.ring} ${pal.bg}`}
           >
             <img
-              src={player.image_url}
+              src={resolvedImageUrl}
               alt={`Potret ${player.name}`}
               width={44}
               height={44}

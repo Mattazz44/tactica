@@ -1,18 +1,55 @@
 import asyncio
+import hashlib
+from io import BytesIO
 import json
 import logging
+from pathlib import Path
 import re
 import unicodedata
+from urllib.parse import quote
 
 from google import genai
 from google.genai import types
 import httpx
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.config import DEFAULT_GEMINI_FALLBACK_MODELS, settings
 
 logger = logging.getLogger(__name__)
 
 THESPORTSDB_SEARCH_URL = "https://www.thesportsdb.com/api/v1/json/123/searchplayers.php"
+WIKIPEDIA_SUMMARY_URL = "https://en.wikipedia.org/api/rest_v1/page/summary/{title}"
+WIKIPEDIA_SEARCH_URL = "https://en.wikipedia.org/w/api.php"
+PORTRAIT_USER_AGENT = "Tactica-eFootball-Analyst/3.0 (https://localhost; local-squad-tool)"
+
+_FOOTBALL_KEYWORDS = (
+    "footballer",
+    "football player",
+    "soccer player",
+    "goalkeeper",
+    "midfielder",
+    "defender",
+    "striker",
+    "winger",
+    "centre-back",
+    "center-back",
+    "full-back",
+    "plays as a forward",
+    "plays for",
+    "national football team",
+    "premier league",
+    "la liga",
+    "serie a",
+    "bundesliga",
+    "ligue 1",
+    "champions league",
+    "fifa world cup",
+    "uefa",
+    "ballon d'or",
+)
+
+_MAX_AVATAR_BYTES = 8 * 1024 * 1024
+_AVATAR_MAX_DIMENSION = 320
 
 # Cache expanded full names in memory to avoid repeating lookups.
 _FULL_NAME_CACHE: dict[str, str] = {}
@@ -497,10 +534,189 @@ async def _search_thesportsdb(client: httpx.AsyncClient, query: str) -> str | No
     return _extract_best_image_url(payload.get("player"))
 
 
+def _is_footballer_summary(payload: object) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    if str(payload.get("type") or "").strip().lower() == "disambiguation":
+        return False
+    combined = (
+        f"{payload.get('description') or ''} {payload.get('extract') or ''}"
+    ).lower()
+    return any(kw in combined for kw in _FOOTBALL_KEYWORDS)
+
+
+def _extract_wikipedia_thumbnail(payload: object) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    for key in ("thumbnail", "originalimage"):
+        block = payload.get(key)
+        if not isinstance(block, dict):
+            continue
+        source = str(block.get("source") or "").strip()
+        if not source.startswith(("http://", "https://")):
+            continue
+        lower_src = source.lower()
+        if ".svg" in lower_src or "flag_of_" in lower_src or "kits" in lower_src:
+            continue
+        return source
+    return None
+
+
+async def _fetch_wikipedia_summary_portrait(client: httpx.AsyncClient, title: str) -> str | None:
+    encoded_title = quote(title.strip().replace(" ", "_"), safe="()_-'")
+    if not encoded_title:
+        return None
+    url = WIKIPEDIA_SUMMARY_URL.format(title=encoded_title)
+    try:
+        response = await client.get(url, headers={"User-Agent": PORTRAIT_USER_AGENT})
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+
+    if not _is_footballer_summary(payload):
+        return None
+    return _extract_wikipedia_thumbnail(payload)
+
+
+async def _search_wikipedia_portrait(client: httpx.AsyncClient, full_name: str) -> str | None:
+    """Fallback Layer 2: free Wikipedia REST API + MediaWiki search (great for Legends/Epics & wonderkids)."""
+    cleaned = (full_name or "").strip()
+    if not cleaned:
+        return None
+
+    # Try exact article and footballer-qualified article first (handles Rodri, Pedri, Maldini, Cruyff, etc.)
+    for direct_title in (cleaned, f"{cleaned} (footballer)"):
+        portrait = await _fetch_wikipedia_summary_portrait(client, direct_title)
+        if portrait:
+            return portrait
+
+    # Disambiguation / spelling fallback via MediaWiki search API
+    try:
+        search_resp = await client.get(
+            WIKIPEDIA_SEARCH_URL,
+            params={
+                "action": "query",
+                "list": "search",
+                "srsearch": f"{cleaned} footballer",
+                "srlimit": 3,
+                "format": "json",
+            },
+            headers={"User-Agent": PORTRAIT_USER_AGENT},
+        )
+        search_resp.raise_for_status()
+        search_payload = search_resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.debug("Wikipedia search lookup failed for '%s': %s", cleaned, exc)
+        return None
+
+    hits = (search_payload.get("query") or {}).get("search") if isinstance(search_payload, dict) else None
+    if not isinstance(hits, list):
+        return None
+
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        title = str(hit.get("title") or "").strip()
+        if not title:
+            continue
+        portrait = await _fetch_wikipedia_summary_portrait(client, title)
+        if portrait:
+            return portrait
+
+    return None
+
+
+def _avatar_slug(player_name: str) -> str:
+    norm = _normalize_lookup_key(player_name)
+    slug = re.sub(r"[^a-z0-9]+", "_", norm).strip("_")
+    return (slug[:42] or "player")
+
+
+def _encode_avatar_webp_sync(raw_bytes: bytes, dest_path: Path) -> bool:
+    if not raw_bytes or len(raw_bytes) > _MAX_AVATAR_BYTES:
+        return False
+    try:
+        with Image.open(BytesIO(raw_bytes)) as img:
+            img = ImageOps.exif_transpose(img)
+            has_alpha = img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
+            converted = img.convert("RGBA" if has_alpha else "RGB")
+            converted.thumbnail((_AVATAR_MAX_DIMENSION, _AVATAR_MAX_DIMENSION), Image.Resampling.LANCZOS)
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = dest_path.with_suffix(".webp.tmp")
+            converted.save(tmp_path, format="WEBP", quality=86, method=4)
+            tmp_path.replace(dest_path)
+            return True
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        logger.debug("Failed to encode avatar WebP for %s: %s", dest_path.name, exc)
+        return False
+
+
+def save_uploaded_avatar(player_name: str, raw_bytes: bytes, avatars_dir: Path | None = None) -> str:
+    """Validate, resize to 320px WebP, and save a user-uploaded portrait into local avatar storage."""
+    if not raw_bytes:
+        raise ValueError("File gambar kosong.")
+    if len(raw_bytes) > _MAX_AVATAR_BYTES:
+        raise ValueError("Ukuran file gambar maksimal 8 MB.")
+
+    target_dir = avatars_dir or settings.avatars_dir
+    digest = hashlib.sha1(raw_bytes).hexdigest()[:10]
+    filename = f"{_avatar_slug(player_name)}_u_{digest}.webp"
+    dest_path = target_dir / filename
+    ok = _encode_avatar_webp_sync(raw_bytes, dest_path)
+    if not ok:
+        raise ValueError("File tidak dikenali sebagai gambar PNG, JPG, atau WebP yang valid.")
+    return f"/api/avatars/{filename}"
+
+
+async def cache_player_avatar(
+    player_name: str,
+    remote_url: str | None,
+    avatars_dir: Path | None = None,
+) -> str | None:
+    """
+    Download a remote portrait URL into local backend WebP cache (/api/avatars/<file>.webp)
+    so tablets on local Wi-Fi load crisp portraits instantaneously without external hotlink failures.
+    Gracefully returns the original remote_url if downloading or decoding fails.
+    """
+    cleaned_url = (remote_url or "").strip()
+    if not cleaned_url:
+        return None
+    if cleaned_url.startswith("/api/avatars/"):
+        return cleaned_url
+    if not cleaned_url.startswith(("http://", "https://")):
+        return cleaned_url
+
+    target_dir = avatars_dir or settings.avatars_dir
+    digest = hashlib.sha1(cleaned_url.encode("utf-8")).hexdigest()[:10]
+    filename = f"{_avatar_slug(player_name)}_{digest}.webp"
+    dest_path = target_dir / filename
+    if dest_path.exists() and dest_path.stat().st_size > 0:
+        return f"/api/avatars/{filename}"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(cleaned_url, headers={"User-Agent": PORTRAIT_USER_AGENT})
+            resp.raise_for_status()
+            raw_bytes = getattr(resp, "content", b"")
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.debug("Avatar download skipped for '%s' (%s): %s", player_name, cleaned_url, exc)
+        return cleaned_url
+
+    if not isinstance(raw_bytes, (bytes, bytearray)) or not raw_bytes:
+        return cleaned_url
+
+    saved = await asyncio.to_thread(_encode_avatar_webp_sync, bytes(raw_bytes), dest_path)
+    if saved:
+        return f"/api/avatars/{filename}"
+    return cleaned_url
+
+
 async def fetch_player_image(player_name: str) -> str | None:
     """
-    Resolve abbreviated eFootball player name to full name and fetch portrait URL
-    from the free TheSportsDB API (strCutout priority, strThumb fallback).
+    Resolve abbreviated eFootball player name to full name and fetch a clean real-world portrait URL:
+    - Layer 1: TheSportsDB free API (strCutout transparent PNG priority, strThumb fallback).
+    - Layer 2: Wikipedia REST API + MediaWiki footballer search (covers Legends/Epics & wonderkids).
     """
     cleaned_name = (player_name or "").strip()
     if not cleaned_name:
@@ -515,9 +731,19 @@ async def fetch_player_image(player_name: str) -> str | None:
             candidates.append(c)
 
     async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        # Layer 1: TheSportsDB (clean transparent cutouts for active stars)
         for query in candidates:
             image_url = await _search_thesportsdb(client, query)
             if image_url:
                 return image_url
+
+        # Layer 2: Wikipedia REST API fallback (fills Legends/Epics and missing youth players)
+        wiki_candidates = [full_name]
+        if cleaned_name.lower() != full_name.lower() and not _looks_abbreviated(cleaned_name):
+            wiki_candidates.append(cleaned_name)
+        for query in wiki_candidates:
+            wiki_url = await _search_wikipedia_portrait(client, query)
+            if wiki_url:
+                return wiki_url
 
     return None

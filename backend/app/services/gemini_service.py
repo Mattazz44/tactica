@@ -289,39 +289,78 @@ def normalize_skills_and_supersub(skills: list[str] | None, is_supersub: bool) -
     return cleaned[:8], detected_super
 
 
+def _create_pitch_zoom_crop(img_payload: ImagePayload) -> ImagePayload | None:
+    """Create a 2x zoomed center-pitch PNG crop for landscape Game Plan screenshots so tiny faces and crests stay crisp."""
+    try:
+        with Image.open(io.BytesIO(img_payload.data)) as opened:
+            img = opened.convert("RGB")
+            w, h = img.size
+            if w < 500 or h < 300 or w < int(h * 1.2):
+                return None
+            crop = img.crop((int(w * 0.15), 0, int(w * 0.85), h))
+            target_w = min(1800, max(crop.width * 2, 1200))
+            scale = target_w / float(max(1, crop.width))
+            crop = crop.resize(
+                (max(1, int(crop.width * scale)), max(1, int(crop.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+            crop = ImageEnhance.Contrast(crop).enhance(1.06)
+            crop = crop.filter(ImageFilter.UnsharpMask(radius=1.0, percent=120, threshold=2))
+            buf = io.BytesIO()
+            crop.save(buf, format="PNG", optimize=True)
+            return ImagePayload(
+                filename=f"{img_payload.filename} (center-zoom)",
+                content_type="image/png",
+                data=buf.getvalue(),
+            )
+    except OSError:
+        return None
+
+
 def extract_squad_from_images(images: list[ImagePayload]) -> list[ExtractedPlayer]:
     client = _get_client()
 
     prompt = (
-        "You are a precision eFootball OCR and player card specialist supporting English and Indonesian menus "
-        "(My Team / Tim Saya, Players / Daftar Pemain, Player Details, and Game Plan / Taktik Permainan).\n"
-        "Inspect every uploaded image closely and extract every distinct eFootball player visible.\n"
-        "STRICT OCR & SPELLING RULES:\n"
-        "1. Read each player's name letter-by-letter with high precision, preserving authentic accents/diacritics "
-        "(such as é, ü, ñ, ć, á, í, ó, ú, ø, š, ç, ğ) and initial formats (such as K. Mbappé, L. Modrić, R. Araújo, "
-        "H. Çalhanoğlu, F. Valverde, Vini Jr.). Cross-check against real professional footballer spellings in eFootball "
-        "to fix minor screen glare or pixel blur (for example never output 'Mbappc' instead of 'Mbappé').\n"
-        "2. In Game Plan (Taktik Permainan) pitch screenshots where names are small or truncated, combine visible letters, "
-        "card portrait, OVR integer, and position badge to identify the exact footballer.\n"
+        "You are an elite eFootball 2025/2026 OCR and player-card identification specialist supporting English and "
+        "Indonesian menus (My Team / Tim Saya, Players / Daftar Pemain, Player Details, and Game Plan / Taktik Permainan).\n"
+        "Inspect EVERY uploaded image closely (top to bottom, left to right) and extract EVERY distinct player card visible.\n"
+        "STRICT IDENTIFICATION & ACCURACY RULES:\n"
+        "1. WHEN PLAYER NAMES ARE PRINTED (My Team / Daftar Pemain): Read each name letter-by-letter, preserving authentic "
+        "accents/diacritics (é, ü, ñ, ć, á, í, ó, ú, ø, š, ç, ğ) and spelling. Set name_text_visible=true and confidence='high'.\n"
+        "2. WHEN NO PLAYER NAMES ARE PRINTED (Game Plan / Taktik Permainan pitch view): Use the zoomed crop image carefully!\n"
+        "   - FIRST inspect the TINY CLUB CREST or COUNTRY FLAG at the bottom-left of each card:\n"
+        "     * 'MRC' white crest = Madrid Chamartín B (Real Madrid)\n"
+        "     * 'MDR' red-white-blue shield = Madrid Rosas RB (Atlético Madrid)\n"
+        "     * Red-black vertical stripes = AC Milan; Blue-black stripes = Inter; Bavaria/Munich/PRAN classic crest = Bayern/Legend\n"
+        "     * National flags: Spain, Germany, Austria, England, France, Brazil, Argentina, Netherlands, etc.\n"
+        "   - SECOND inspect the card border (Gold = Epic/Legend, Green = POTW, Purple/Blue with 1-2 green booster hexagons = Show Time/Highlight/National).\n"
+        "   - THIRD inspect hair color/style, jersey color, Captain 'C' badge, position slot, and exact OVR integer.\n"
+        "   - NEVER contradict the visible club crest or flag (for example, an 'MRC' Real Madrid white jersey card CANNOT be a Barcelona player; an 'MDR' Atletico Madrid card CANNOT be a Newcastle player; a blond European Epic GK CANNOT be dark-haired Lev Yashin).\n"
+        "   - Set name_text_visible=false and rate confidence honestly ('high', 'medium', or 'low').\n"
+        "   - Return the footballer's full real name (e.g. 'Julián Álvarez', 'Fermín López', 'Dean Huijsen', 'David Alaba') rather than invented abbreviations.\n"
         "3. Extract overall_rating as an integer between 40 and 120.\n"
         "4. Map primary_position strictly to one of: CF, LWF, RWF, AMF, CMF, DMF, LB, RB, CB, GK. "
-        "Map SS to CF or AMF based on card profile; map LMF/RMF to LWF/RWF or CMF.\n"
+        "Map SS to CF or AMF; map LMF/RMF to LWF/RWF or CMF.\n"
         "5. Identify the authentic eFootball playstyle (Goal Poacher, Fox in the Box, Deep-Lying Forward, Target Man, "
         "Prolific Winger, Roaming Flank, Hole Player, Creative Playmaker, Classic No. 10, Box-to-Box, Anchor Man, "
         "Orchestrator, Destroyer, Build Up, Extra Frontman, Defensive Full-back, Offensive Full-back, Full-back Finisher, "
         "Offensive Goalkeeper, Defensive Goalkeeper).\n"
-        "6. Extract skills: list 2 to 5 authentic eFootball player skills visible on the screen or signature to that player card "
-        "(e.g. Super-sub, Double Touch, Through Passing, One-touch Pass, First-time Shot, Long-Range Curled, "
-        "Pinpoint Crossing, Interception, Blocker, Man Marking, Aerial Superiority, Fighting Spirit).\n"
-        "7. Set is_supersub to true if Super-sub (Pemain Pengganti Super) is visible or if the card is a well-known Super-sub card.\n"
+        "6. Extract 2 to 5 authentic eFootball player skills visible or signature to that player card.\n"
+        "7. Set is_supersub to true if Super-sub (Pemain Pengganti Super) is visible or signature to the card.\n"
         "8. Write key_strengths as one concise analytical sentence without em dashes or hype.\n"
-        "9. Deduplicate players appearing across multiple images. Return an empty list only if no eFootball players exist in the image."
+        "9. Deduplicate players appearing across the original image and its center zoom crop. Return an empty list only if no eFootball players exist."
     )
 
     contents: list[object] = [prompt]
     for idx, img in enumerate(images, start=1):
         contents.append(f"Squad image {idx} ({img.filename}):")
         contents.append(types.Part.from_bytes(data=img.data, mime_type=img.content_type))
+        zoom_crop = _create_pitch_zoom_crop(img)
+        if zoom_crop is not None:
+            contents.append(
+                f"Squad image {idx} zoomed center pitch crop (use this for sharp card faces, OVR numbers, and club/nation badges):"
+            )
+            contents.append(types.Part.from_bytes(data=zoom_crop.data, mime_type=zoom_crop.content_type))
 
     parsed = _generate_structured(client, contents, SquadExtractionSchema, temperature=0.1)
 
@@ -334,6 +373,7 @@ def extract_squad_from_images(images: list[ImagePayload]) -> list[ExtractedPlaye
         seen_names.add(norm)
         clamped_ovr = max(40, min(120, int(p.overall_rating)))
         skills_list, super_flag = normalize_skills_and_supersub(p.skills, p.is_supersub)
+        live_form_val = p.live_form if p.live_form in ("A", "B", "C", "D", "E") else "B"
         cleaned_players.append(
             ExtractedPlayer(
                 name=_sanitize_text(p.name),
@@ -342,7 +382,10 @@ def extract_squad_from_images(images: list[ImagePayload]) -> list[ExtractedPlaye
                 playstyle=_sanitize_text(p.playstyle) or "Standard",
                 skills=skills_list,
                 is_supersub=super_flag,
+                live_form=live_form_val,
                 key_strengths=_sanitize_text(p.key_strengths) or "Balanced tactical contributor.",
+                name_text_visible=bool(getattr(p, "name_text_visible", True)),
+                confidence=getattr(p, "confidence", "high"),
             )
         )
 
