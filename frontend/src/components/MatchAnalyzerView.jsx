@@ -19,6 +19,7 @@ function CleanDashedDropzone({
   onOpenCamera,
   maxFiles = 5,
   disabled = false,
+  scanning = false,
   compact = false,
 }) {
   const inputRef = useRef(null);
@@ -42,7 +43,7 @@ function CleanDashedDropzone({
         setDragging(false);
         if (!disabled) addFiles(e.dataTransfer.files);
       }}
-      className={`flex flex-1 flex-col items-center justify-center rounded-2xl border-[1.5px] border-dashed px-6 text-center transition-colors ${
+      className={`relative flex flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border-[1.5px] border-dashed px-6 text-center transition-colors ${
         compact ? "py-5" : "py-7"
       } ${
         dragging || files.length > 0
@@ -50,6 +51,16 @@ function CleanDashedDropzone({
           : "border-[#10B981]/60 bg-surface hover:border-accent"
       }`}
     >
+      {scanning && files.length > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 bg-accent/[0.04]"
+        >
+          <div className="animate-scan-sweep h-6 w-full bg-gradient-to-b from-transparent via-accent/30 to-transparent">
+            <div className="h-[1.5px] w-full bg-accent" />
+          </div>
+        </div>
+      )}
       <input
         ref={inputRef}
         id={id}
@@ -393,6 +404,7 @@ export default function MatchAnalyzerView({
               onOpenCamera={() => setCaptureTarget("ht")}
               maxFiles={1}
               disabled={analyzing}
+              scanning={analyzing}
               compact
             />
           </div>
@@ -534,6 +546,7 @@ export default function MatchAnalyzerView({
               onOpenCamera={() => setCaptureTarget("stats")}
               maxFiles={5}
               disabled={analyzing}
+              scanning={analyzing}
             />
 
             <CleanDashedDropzone
@@ -546,6 +559,7 @@ export default function MatchAnalyzerView({
               onOpenCamera={() => setCaptureTarget("opponent")}
               maxFiles={3}
               disabled={analyzing}
+              scanning={analyzing}
             />
 
             <div>

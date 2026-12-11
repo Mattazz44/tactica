@@ -103,7 +103,9 @@ export default function NavigationShell({
         id="main-content"
         className="mx-auto w-full max-w-[1280px] flex-1 px-4 pb-28 pt-6 sm:px-6 md:px-10 md:pb-24 md:pt-8"
       >
-        {children}
+        <div key={activeTab} className="animate-view-enter">
+          {children}
+        </div>
       </main>
 
       {/* Uniform Bottom Navigation Bar (Frames 01 to 05) */}
@@ -158,7 +160,7 @@ export default function NavigationShell({
                   type="button"
                   aria-current={isActive ? "page" : undefined}
                   onClick={() => onSelectTab(tab.id)}
-                  className={`relative inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full px-2.5 text-[12.5px] transition-colors duration-200 sm:px-3 sm:text-[13.5px] ${
+                  className={`press-tactile relative inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full px-2.5 text-[12.5px] sm:px-3 sm:text-[13.5px] ${
                     isActive
                       ? "bg-pitch/55 font-semibold text-ink"
                       : "font-medium text-ink-muted hover:bg-canvas hover:text-ink"
@@ -177,8 +179,9 @@ export default function NavigationShell({
                 transform: `translate3d(${indicator.left}px, 0, 0)`,
                 width: `${indicator.width}px`,
                 opacity: indicator.ready ? 1 : 0,
+                transitionTimingFunction: "var(--ease-sport)",
               }}
-              className="pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-accent transition-[transform,width,opacity] duration-300 ease-out"
+              className="pointer-events-none absolute bottom-0 left-0 h-[2.5px] rounded-full bg-accent transition-[transform,width,opacity] duration-[320ms]"
             />
           </nav>
 
@@ -190,7 +193,7 @@ export default function NavigationShell({
                 ref={popoverRef}
                 role="dialog"
                 aria-label="Notifikasi aktivitas"
-                className="absolute bottom-[calc(100%+12px)] right-0 z-50 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-[14px] border border-line-strong bg-surface shadow-popover md:right-8"
+                className="animate-popover-enter absolute bottom-[calc(100%+12px)] right-0 z-50 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-[14px] border border-line-strong bg-surface shadow-popover md:right-8"
               >
                 <div className="flex items-center justify-between border-b border-line bg-canvas px-4 py-3">
                   <div className="flex items-center gap-2">
@@ -261,7 +264,7 @@ export default function NavigationShell({
                 type="button"
                 disabled={Boolean(primaryAction.disabled)}
                 onClick={primaryAction.onClick}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-ink px-5 text-[13.5px] font-semibold text-white transition-all duration-200 ease-out hover:-translate-y-0.5 hover:opacity-95 disabled:translate-y-0 disabled:opacity-45"
+                className="press-tactile inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-ink px-5 text-[13.5px] font-semibold text-white hover:-translate-y-0.5 hover:opacity-95 disabled:translate-y-0 disabled:opacity-45"
               >
                 <span className="whitespace-nowrap">{primaryAction.label}</span>
               </button>

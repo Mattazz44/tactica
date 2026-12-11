@@ -9,6 +9,7 @@ export default function UploadDropzone({
   maxFiles = 5,
   required = false,
   disabled = false,
+  scanning = false,
   compact = false,
   buttonLabel = "Select screenshots",
 }) {
@@ -150,13 +151,25 @@ export default function UploadDropzone({
                 key={item.key}
                 className="overflow-hidden rounded-lg border border-line bg-surface"
               >
-                <img
-                  src={item.url}
-                  alt={item.file.name}
-                  width={320}
-                  height={180}
-                  className="aspect-video w-full object-cover"
-                />
+                <div className="relative overflow-hidden">
+                  <img
+                    src={item.url}
+                    alt={item.file.name}
+                    width={320}
+                    height={180}
+                    className="aspect-video w-full object-cover"
+                  />
+                  {scanning && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-accent/[0.06]"
+                    >
+                      <div className="animate-scan-sweep h-5 w-full bg-gradient-to-b from-transparent via-accent/35 to-transparent">
+                        <div className="h-[1.5px] w-full bg-accent" />
+                      </div>
+                    </div>
+                  )}
+                </div>
                 <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5">
                   <span className="truncate text-[11px] text-ink-muted" title={item.file.name}>
                     {item.file.name}

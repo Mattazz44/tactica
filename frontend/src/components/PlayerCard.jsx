@@ -81,6 +81,7 @@ function getWeeklyCondition(player) {
 
 export default function PlayerCard({
   player,
+  staggerIndex = 0,
   onQuickUpdate,
   onUploadAvatar,
   onOpenSkills,
@@ -349,10 +350,11 @@ export default function PlayerCard({
 
   return (
     <article
+      style={{ "--stagger-delay": `${Math.min(staggerIndex * 24, 192)}ms` }}
       onKeyDown={(e) => {
         if (e.key === "Escape" && confirming) setConfirming(false);
       }}
-      className="flex flex-col justify-between rounded-[14px] border border-line bg-surface p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-line-strong"
+      className="animate-card-in flex flex-col justify-between rounded-[14px] border border-line bg-surface p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-line-strong"
     >
       {/* Top Row: Jersey Badge (or Portrait) + Name/Position/Playstyle + OVR & Green Condition A/B */}
       <div className="flex items-center gap-2.5">
@@ -401,13 +403,14 @@ export default function PlayerCard({
           onClick={handleCycleLiveForm}
           title={`Live Form ${condition} (klik untuk ganti A-E)`}
           aria-label={`Ubah kondisi mingguan ${player.name}, saat ini ${condition}`}
-          className="-mr-1.5 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-1.5 rounded-xl px-1.5 transition-colors hover:bg-canvas"
+          className="press-tactile -mr-1.5 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-1.5 rounded-xl px-1.5 hover:bg-canvas"
         >
           <span className="font-mono text-[18px] font-bold tracking-tight text-ink tabular-nums">
             {player.overall_rating}
           </span>
           <span
-            className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-md font-mono text-[11px] font-bold ${
+            key={condition}
+            className={`animate-badge-pop inline-flex h-[22px] w-[22px] items-center justify-center rounded-md font-mono text-[11px] font-bold ${
               FORM_BADGE_CLASSES[condition] || FORM_BADGE_CLASSES.B
             }`}
           >
@@ -442,7 +445,7 @@ export default function PlayerCard({
           disabled={isUpdating}
           aria-pressed={Boolean(player.is_supersub)}
           onClick={handleToggleSupersub}
-          className={`inline-flex min-h-[44px] items-center rounded-full px-3 text-[11.5px] font-semibold transition-colors ${
+          className={`press-tactile inline-flex min-h-[44px] items-center rounded-full px-3 text-[11.5px] font-semibold ${
             player.is_supersub
               ? "bg-supersub-bg text-supersub-ink"
               : "text-ink-muted hover:bg-canvas hover:text-ink"

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Check, Pencil, Trash2, X } from "lucide-react";
+import { useAnimatedNumber } from "../lib/useMotion";
 
 const OPPONENT_FORMATIONS = ["", "4-2-1-3", "4-3-3", "4-2-3-1", "4-4-2", "3-5-2", "5-2-1-2"];
 const OPPONENT_PLAYSTYLES = [
@@ -110,6 +111,7 @@ export default function ReportsHistoryView({
 
   const winRate = analytics?.win_rate ?? 0;
   const loggedMatches = analytics?.logged_matches ?? 0;
+  const animatedWinRate = useAnimatedNumber(loggedMatches > 0 ? Math.round(winRate) : 0, 420);
   const wins = analytics?.wins ?? 0;
   const draws = analytics?.draws ?? 0;
   const losses = analytics?.losses ?? 0;
@@ -204,7 +206,7 @@ export default function ReportsHistoryView({
             <span className="text-ink-muted">{loggedMatches} laga tercatat</span>
           </div>
           <p className="font-mono text-[30px] font-bold leading-none text-ink tabular-nums">
-            {loggedMatches > 0 ? `${Math.round(winRate)}%` : "0%"}
+            {`${animatedWinRate}%`}
           </p>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
             <div
@@ -254,11 +256,13 @@ export default function ReportsHistoryView({
           >
             <path d={spark.areaPath} fill="#E6F0EC" />
             <path
+              pathLength="1"
               d={spark.linePath}
               stroke="#10B981"
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeLinejoin="round"
+              className="animate-sparkline-draw"
             />
             {spark.dots.map((pt, i) => (
               <circle

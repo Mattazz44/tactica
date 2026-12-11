@@ -22,6 +22,7 @@
   --supersub-ink: #92400e;
   --shadow-card: none;
   --shadow-popover: 0 6px 18px rgba(15, 23, 42, 0.08);
+  --ease-sport: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
@@ -105,6 +106,180 @@
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* === Sport & Minimalism Motion Primitives (Apple Sports / Opta / Linear feel) === */
+
+.pitch-turf {
+  background-color: var(--bg-pitch);
+  background-image: repeating-linear-gradient(
+    180deg,
+    transparent 0 42px,
+    rgba(16, 185, 129, 0.036) 42px 84px
+  );
+}
+
+.pitch-node-motion {
+  transition:
+    left 420ms var(--ease-sport),
+    top 420ms var(--ease-sport),
+    transform 240ms var(--ease-sport),
+    box-shadow 240ms var(--ease-sport);
+}
+
+.press-tactile {
+  transition: transform 160ms var(--ease-sport), background-color 180ms ease, border-color 180ms ease, opacity 180ms ease;
+}
+
+.press-tactile:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+@keyframes pitchLineDraw {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0.45;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.animate-pitch-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: pitchLineDraw 520ms var(--ease-sport) both;
+}
+
+@keyframes tacticalLinkIn {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.animate-tactical-link {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: tacticalLinkIn 380ms var(--ease-sport) both;
+}
+
+@keyframes swapRippleOnce {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+.animate-swap-ripple {
+  animation: swapRippleOnce 540ms var(--ease-sport) forwards;
+}
+
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-view-enter {
+  animation: viewEnter 220ms var(--ease-sport) both;
+}
+
+@keyframes cardStaggerIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-card-in {
+  animation: cardStaggerIn 260ms var(--ease-sport) both;
+  animation-delay: var(--stagger-delay, 0ms);
+}
+
+@keyframes badgePop {
+  0% {
+    transform: scale(0.84);
+  }
+  55% {
+    transform: scale(1.09);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-badge-pop {
+  animation: badgePop 260ms var(--ease-sport) both;
+}
+
+@keyframes popoverEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-popover-enter {
+  animation: popoverEnter 190ms var(--ease-sport) both;
+}
+
+@keyframes sparklineDraw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-sparkline-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: sparklineDraw 620ms var(--ease-sport) both;
+}
+
+@keyframes scanSweep {
+  0% {
+    transform: translate3d(0, -10%, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 1050%, 0);
+    opacity: 0;
+  }
+}
+
+.animate-scan-sweep {
+  animation: scanSweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

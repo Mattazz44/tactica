@@ -152,6 +152,7 @@ function computePreviewSynergy(xi) {
 export default function LandingView({ onEnterWorkspace }) {
   const [scrolled, setScrolled] = useState(false);
   const [activeSection, setActiveSection] = useState("");
+  const [fiturInView, setFiturInView] = useState(false);
   const [explodedInView, setExplodedInView] = useState(false);
   const [manualExploded, setManualExploded] = useState(true);
   const [activeLayer, setActiveLayer] = useState(2);
@@ -162,6 +163,7 @@ export default function LandingView({ onEnterWorkspace }) {
   const [swapPick, setSwapPick] = useState(null);
   const [recentSwaps, setRecentSwaps] = useState([]);
 
+  const fiturRef = useRef(null);
   const workflowRef = useRef(null);
   const boardRef = useRef(null);
 
@@ -176,6 +178,7 @@ export default function LandingView({ onEnterWorkspace }) {
 
   useEffect(() => {
     if (typeof IntersectionObserver === "undefined") {
+      setFiturInView(true);
       setExplodedInView(true);
       setBoardInView(true);
       return;
@@ -202,13 +205,15 @@ export default function LandingView({ onEnterWorkspace }) {
       (entries) => {
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
+          if (entry.target === fiturRef.current) setFiturInView(true);
           if (entry.target === workflowRef.current) setExplodedInView(true);
           if (entry.target === boardRef.current) setBoardInView(true);
         }
       },
-      { threshold: 0.18 }
+      { threshold: 0.14 }
     );
 
+    if (fiturRef.current) revealObserver.observe(fiturRef.current);
     if (workflowRef.current) revealObserver.observe(workflowRef.current);
     if (boardRef.current) revealObserver.observe(boardRef.current);
 
@@ -380,7 +385,7 @@ export default function LandingView({ onEnterWorkspace }) {
               <div
                 role="img"
                 aria-label="Preview mini papan taktik 2D formasi 4-3-3"
-                className="relative aspect-[468/376] w-full overflow-hidden rounded-2xl border border-[#D4E5DD] bg-pitch"
+                className="pitch-turf relative aspect-[468/376] w-full overflow-hidden rounded-2xl border border-[#D4E5DD]"
               >
                 <svg
                   viewBox="0 0 468 376"
@@ -388,11 +393,11 @@ export default function LandingView({ onEnterWorkspace }) {
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 h-full w-full"
                 >
-                  <rect x="14" y="14" width="440" height="348" rx="10" stroke="#FFFFFF" strokeWidth="1.5" />
-                  <line x1="14" y1="188" x2="454" y2="188" stroke="#FFFFFF" strokeWidth="1.5" />
-                  <circle cx="234" cy="188" r="44" stroke="#FFFFFF" strokeWidth="1.5" />
-                  <rect x="128" y="14" width="212" height="62" stroke="#FFFFFF" strokeWidth="1.5" />
-                  <rect x="128" y="300" width="212" height="62" stroke="#FFFFFF" strokeWidth="1.5" />
+                  <rect pathLength="1" x="14" y="14" width="440" height="348" rx="10" stroke="#FFFFFF" strokeWidth="1.5" className="animate-pitch-line" />
+                  <line pathLength="1" x1="14" y1="188" x2="454" y2="188" stroke="#FFFFFF" strokeWidth="1.5" className="animate-pitch-line" />
+                  <circle pathLength="1" cx="234" cy="188" r="44" stroke="#FFFFFF" strokeWidth="1.5" className="animate-pitch-line" />
+                  <rect pathLength="1" x="128" y="14" width="212" height="62" stroke="#FFFFFF" strokeWidth="1.5" className="animate-pitch-line" />
+                  <rect pathLength="1" x="128" y="300" width="212" height="62" stroke="#FFFFFF" strokeWidth="1.5" className="animate-pitch-line" />
                 </svg>
 
                 {HERO_PITCH_NODES.map((node, idx) => (
@@ -418,6 +423,7 @@ export default function LandingView({ onEnterWorkspace }) {
         {/* SECTION 1: #fitur (4 Core Modules Grid) */}
         <section
           id="fitur"
+          ref={fiturRef}
           aria-labelledby="fitur-heading"
           className="scroll-mt-24 border-t border-line bg-surface py-16"
         >
@@ -437,14 +443,20 @@ export default function LandingView({ onEnterWorkspace }) {
             </div>
 
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {FEATURE_MODULES.map((mod) => {
+              {FEATURE_MODULES.map((mod, idx) => {
                 const Icon = mod.icon;
                 return (
                   <button
                     key={mod.id}
                     type="button"
+                    style={{
+                      transitionDelay: fiturInView ? `${idx * 45}ms` : "0ms",
+                      transitionTimingFunction: "var(--ease-sport)",
+                    }}
                     onClick={() => onEnterWorkspace(mod.id)}
-                    className="group flex flex-col justify-between rounded-2xl border border-line bg-surface p-6 text-left transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-line-strong hover:bg-canvas/50"
+                    className={`press-tactile group flex flex-col justify-between rounded-2xl border border-line bg-surface p-6 text-left transition-[transform,opacity,border-color,background-color] duration-300 hover:-translate-y-0.5 hover:border-line-strong hover:bg-canvas/50 ${
+                      fiturInView ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"
+                    }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
@@ -748,21 +760,21 @@ export default function LandingView({ onEnterWorkspace }) {
             <div className="grid grid-cols-1 items-start gap-8 rounded-2xl border border-line bg-canvas p-5 sm:p-8 lg:grid-cols-12 lg:gap-10">
               {/* Interactive Preview 2D Pitch + External Legend Below */}
               <div className="space-y-3 lg:col-span-5">
-                <div className="relative min-h-[540px] aspect-[524/676] w-full overflow-hidden rounded-2xl border border-[#D4E5DD] bg-pitch">
+                <div className="pitch-turf relative min-h-[540px] aspect-[524/676] w-full overflow-hidden rounded-2xl border border-[#D4E5DD]">
                   <svg
                     viewBox="0 0 524 676"
                     fill="none"
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0 h-full w-full"
                   >
-                    <rect x="16" y="16" width="492" height="644" rx="10" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
-                    <line x1="16" y1="338" x2="508" y2="338" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
-                    <circle cx="262" cy="338" r="58" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
+                    <rect pathLength="1" x="16" y="16" width="492" height="644" rx="10" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className={boardInView ? "animate-pitch-line" : ""} />
+                    <line pathLength="1" x1="16" y1="338" x2="508" y2="338" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className={boardInView ? "animate-pitch-line" : ""} />
+                    <circle pathLength="1" cx="262" cy="338" r="58" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className={boardInView ? "animate-pitch-line" : ""} />
                     <circle cx="262" cy="338" r="3.5" fill="#FFFFFF" />
-                    <rect x="136" y="16" width="252" height="92" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
-                    <rect x="200" y="16" width="124" height="34" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" />
-                    <rect x="136" y="544" width="252" height="116" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
-                    <rect x="200" y="618" width="124" height="42" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" />
+                    <rect pathLength="1" x="136" y="16" width="252" height="92" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className={boardInView ? "animate-pitch-line" : ""} />
+                    <rect pathLength="1" x="200" y="16" width="124" height="34" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" className={boardInView ? "animate-pitch-line" : ""} />
+                    <rect pathLength="1" x="136" y="544" width="252" height="116" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className={boardInView ? "animate-pitch-line" : ""} />
+                    <rect pathLength="1" x="200" y="618" width="124" height="42" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" className={boardInView ? "animate-pitch-line" : ""} />
                   </svg>
 
                   {previewNodes.map((node) => {

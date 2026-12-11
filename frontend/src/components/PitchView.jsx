@@ -9,7 +9,13 @@ import {
   layoutStartingXI,
   remapStartingXIToFormation,
 } from "../lib/formations";
+import { useAnimatedNumber } from "../lib/useMotion";
 import JerseyBadge from "./JerseyBadge";
+
+function ScoreboardValue({ value, duration = 340, className = "" }) {
+  const animated = useAnimatedNumber(value, duration);
+  return <span className={className}>{animated}</span>;
+}
 
 const TEAM_PLAYSTYLE_OPTIONS = [
   { name: "Long Ball Counter", hint: "Blok rendah & transisi vertikal cepat" },
@@ -124,7 +130,7 @@ function CustomOptionDropdown({
           id={`${id}-menu`}
           role="listbox"
           aria-label={ariaLabel}
-          className={`absolute left-0 top-[calc(100%+8px)] z-50 ${menuWidthClass} rounded-xl border border-line bg-surface p-1.5 shadow-popover`}
+          className={`animate-popover-enter absolute left-0 top-[calc(100%+8px)] z-50 ${menuWidthClass} rounded-xl border border-line bg-surface p-1.5 shadow-popover`}
         >
           {options.map((opt, idx) => {
             const isActive = opt.value === value;
@@ -297,6 +303,7 @@ export default function PitchView({
   const [playstyleOverridden, setPlaystyleOverridden] = useState(false);
   const [swapSource, setSwapSource] = useState(null);
   const [recentSwaps, setRecentSwaps] = useState([]);
+  const [tacticPulse, setTacticPulse] = useState(0);
   const [barsAnimated, setBarsAnimated] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
@@ -403,6 +410,12 @@ export default function PitchView({
   }, [recentSwaps]);
 
   useEffect(() => {
+    if (tacticPulse === 0) return;
+    const timer = setTimeout(() => setTacticPulse(0), 1150);
+    return () => clearTimeout(timer);
+  }, [tacticPulse]);
+
+  useEffect(() => {
     onPitchContextChange?.({
       formation: selectedFormation,
       playstyle: selectedPlaystyle,
@@ -466,17 +479,67 @@ export default function PitchView({
     return map;
   }, [activeInstructions]);
 
+  const tacticalLinks = useMemo(() => {
+    if (nodes.length < 4) return [];
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+    // Mode A: When user taps a player on Pitch, reveal their live passing/defensive triangle
+    if (swapSource?.group === "xi") {
+      const origin = nodes[swapSource.index];
+      if (!origin) return [];
+      const nearest = nodes
+        .filter((n) => n.index !== origin.index)
+        .sort((a, b) => dist(origin, a) - dist(origin, b))
+        .slice(0, 3);
+      return nearest.map((target) => ({
+        id: `sel-${origin.index}-${target.index}`,
+        x1: origin.x,
+        y1: origin.y,
+        x2: target.x,
+        y2: target.y,
+        emphasis: true,
+      }));
+    }
+
+    // Mode B: Brief 1.1s tactical spine highlight when formation or playstyle changes
+    if (tacticPulse > 0) {
+      const midAnchor =
+        nodes.find((n) => n.player.position_slot.includes("DMF")) ||
+        nodes.find((n) => n.player.position_slot.includes("CMF")) ||
+        nodes[5];
+      if (!midAnchor) return [];
+      const neighbors = nodes
+        .filter((n) => n.index !== midAnchor.index && n.player.position_slot !== "GK")
+        .sort((a, b) => dist(midAnchor, a) - dist(midAnchor, b))
+        .slice(0, 4);
+      return neighbors.map((target) => ({
+        id: `pulse-${tacticPulse}-${midAnchor.index}-${target.index}`,
+        x1: midAnchor.x,
+        y1: midAnchor.y,
+        x2: target.x,
+        y2: target.y,
+        emphasis: false,
+      }));
+    }
+
+    return [];
+  }, [nodes, swapSource, tacticPulse]);
+
+  const animatedStrength = useAnimatedNumber(collectiveStrength, 360);
+
   function handleFormationChange(nextForm) {
     setSelectedFormation(nextForm);
     setWorkingXI((prev) => remapStartingXIToFormation(prev, nextForm));
     setPlaystyleOverridden(true);
     setSwapSource(null);
+    setTacticPulse((n) => n + 1);
     setStatusMsg(`Formasi diubah ke ${nextForm} dan 11 pemain dipetakan ulang otomatis.`);
   }
 
   function handlePlaystyleChange(nextStyle) {
     setSelectedPlaystyle(nextStyle);
     setPlaystyleOverridden(true);
+    setTacticPulse((n) => n + 1);
     setStatusMsg(`Analisis Line Synergy & Instruksi Individu diperbarui untuk ${nextStyle}.`);
   }
 
@@ -661,22 +724,48 @@ export default function PitchView({
           aria-label="2D Tactical Pitch Visualization"
           className="space-y-3 lg:col-span-5"
         >
-          <div className="relative min-h-[540px] aspect-[524/676] w-full overflow-hidden rounded-2xl border border-[#D4E5DD] bg-pitch">
+          <div className="pitch-turf relative min-h-[540px] aspect-[524/676] w-full overflow-hidden rounded-2xl border border-[#D4E5DD]">
             <svg
               viewBox="0 0 524 676"
               fill="none"
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 h-full w-full"
             >
-              <rect x="16" y="16" width="492" height="644" rx="10" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
-              <line x1="16" y1="338" x2="508" y2="338" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
-              <circle cx="262" cy="338" r="58" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
+              <rect pathLength="1" x="16" y="16" width="492" height="644" rx="10" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className="animate-pitch-line" />
+              <line pathLength="1" x1="16" y1="338" x2="508" y2="338" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className="animate-pitch-line" />
+              <circle pathLength="1" cx="262" cy="338" r="58" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className="animate-pitch-line" />
               <circle cx="262" cy="338" r="3.5" fill="#FFFFFF" />
-              <rect x="136" y="16" width="252" height="92" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
-              <rect x="200" y="16" width="124" height="34" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" />
-              <rect x="136" y="544" width="252" height="116" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
-              <rect x="200" y="618" width="124" height="42" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" />
+              <rect pathLength="1" x="136" y="16" width="252" height="92" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className="animate-pitch-line" />
+              <rect pathLength="1" x="200" y="16" width="124" height="34" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" className="animate-pitch-line" />
+              <rect pathLength="1" x="136" y="544" width="252" height="116" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" className="animate-pitch-line" />
+              <rect pathLength="1" x="200" y="618" width="124" height="42" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" className="animate-pitch-line" />
             </svg>
+
+            {/* Dynamic Tactical Synergy Connector Lines (active on tap or playstyle/formation shift) */}
+            {tacticalLinks.length > 0 && (
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-[5] h-full w-full"
+              >
+                {tacticalLinks.map((lnk) => (
+                  <line
+                    key={lnk.id}
+                    pathLength="1"
+                    x1={lnk.x1}
+                    y1={lnk.y1}
+                    x2={lnk.x2}
+                    y2={lnk.y2}
+                    stroke="#047857"
+                    strokeOpacity={lnk.emphasis ? 0.34 : 0.24}
+                    strokeWidth={lnk.emphasis ? 0.45 : 0.38}
+                    strokeLinecap="round"
+                    className="animate-tactical-link"
+                  />
+                ))}
+              </svg>
+            )}
 
             {nodes.map((node) => {
               const { player, index } = node;
@@ -692,13 +781,13 @@ export default function PitchView({
 
               return (
                 <button
-                  key={node.key}
+                  key={`xi-player-${player.player_name || index}`}
                   type="button"
                   aria-pressed={isSelected}
                   aria-label={`${player.position_slot} ${player.player_name}, OVR ${player.overall_rating}, ${player.playstyle}`}
                   onClick={() => handleTapPlayer("xi", index)}
                   style={{ left: `${node.x}%`, top: `${node.y}%` }}
-                  className={`group absolute flex min-h-[48px] min-w-[48px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1 transition-all duration-300 ease-out ${
+                  className={`pitch-node-motion group absolute flex min-h-[48px] min-w-[48px] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1 ${
                     isSelected
                       ? "z-20 scale-[1.07]"
                       : isSwapped
@@ -707,6 +796,13 @@ export default function PitchView({
                   }`}
                 >
                   <span className="relative inline-flex items-center justify-center">
+                    {(isSelected || isSwapped) && (
+                      <span
+                        key={isSwapped ? `ripple-${index}` : `sel-ring-${index}`}
+                        aria-hidden="true"
+                        className="animate-swap-ripple pointer-events-none absolute inset-0 rounded-full border-2 border-accent"
+                      />
+                    )}
                     <JerseyBadge
                       name={player.player_name}
                       position={player.position_slot}
@@ -904,7 +1000,7 @@ export default function PitchView({
                 <div className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs">
                   <span className="font-medium text-ink-muted">Strength:</span>
                   <span className="font-mono text-[13px] font-bold text-ink tabular-nums">
-                    {collectiveStrength}
+                    {animatedStrength}
                   </span>
                 </div>
               </div>
@@ -1003,9 +1099,11 @@ export default function PitchView({
                       style={{ width: barsAnimated ? `${row.score}%` : "0%" }}
                     />
                   </div>
-                  <span className="w-8 shrink-0 text-right font-mono text-base font-bold text-ink tabular-nums">
-                    {row.score}
-                  </span>
+                  <ScoreboardValue
+                    value={row.score}
+                    duration={340}
+                    className="w-8 shrink-0 text-right font-mono text-base font-bold text-ink tabular-nums"
+                  />
                   <span
                     className={`hidden w-32 shrink-0 text-right text-xs font-medium sm:inline ${
                       row.status === "caution"
