@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Pencil, Trash2, X } from "lucide-react";
+import { BookOpen, Check, Pencil, Trash2, X } from "lucide-react";
 import { POSITION_FILTERS } from "../lib/formations";
 import JerseyBadge, { getLineCategory, LINE_PALETTE } from "./JerseyBadge";
 
@@ -62,13 +62,26 @@ function deriveKeyStats(player) {
   ];
 }
 
+const FORM_CYCLE = ["A", "B", "C", "D", "E"];
+
+const FORM_BADGE_CLASSES = {
+  A: "bg-accent-dark text-white",
+  B: "bg-pitch text-accent-dark",
+  C: "bg-muted text-ink",
+  D: "bg-supersub-bg text-supersub-ink",
+  E: "bg-[#FEE2E2] text-[#9F1239]",
+};
+
 function getWeeklyCondition(player) {
+  const f = String(player.live_form || "").toUpperCase();
+  if (FORM_CYCLE.includes(f)) return f;
   return Number(player.overall_rating || 0) >= 91 || player.primary_position === "GK" ? "A" : "B";
 }
 
 export default function PlayerCard({
   player,
   onQuickUpdate,
+  onOpenSkills,
   onDelete,
   isDeleting = false,
   isUpdating = false,
@@ -149,6 +162,17 @@ export default function PlayerCard({
       await onQuickUpdate?.(player.id, {
         is_supersub: !player.is_supersub,
       });
+    } catch {
+      // Parent renders notice.
+    }
+  }
+
+  async function handleCycleLiveForm() {
+    if (isUpdating) return;
+    const current = getWeeklyCondition(player);
+    const next = FORM_CYCLE[(FORM_CYCLE.indexOf(current) + 1) % FORM_CYCLE.length];
+    try {
+      await onQuickUpdate?.(player.id, { live_form: next });
     } catch {
       // Parent renders notice.
     }
@@ -333,23 +357,26 @@ export default function PlayerCard({
           </p>
         </div>
 
-        {/* Right: Overall Rating + Green Weekly Condition Badge A/B */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        {/* Right: Overall Rating + 1-Click Live Update Form Cycler (A/B/C/D/E) */}
+        <button
+          type="button"
+          disabled={isUpdating}
+          onClick={handleCycleLiveForm}
+          title={`Live Form ${condition} (klik untuk ganti A-E)`}
+          aria-label={`Ubah kondisi mingguan ${player.name}, saat ini ${condition}`}
+          className="-mr-1.5 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-1.5 rounded-xl px-1.5 transition-colors hover:bg-canvas"
+        >
           <span className="font-mono text-[18px] font-bold tracking-tight text-ink tabular-nums">
             {player.overall_rating}
           </span>
           <span
-            title={`Kondisi Mingguan ${condition}`}
-            aria-label={`Kondisi mingguan ${condition}`}
             className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-md font-mono text-[11px] font-bold ${
-              condition === "A"
-                ? "bg-accent-dark text-white"
-                : "bg-pitch text-accent-dark"
+              FORM_BADGE_CLASSES[condition] || FORM_BADGE_CLASSES.B
             }`}
           >
             {condition}
           </span>
-        </div>
+        </button>
       </div>
 
       {/* Middle: Clean 2x2 Key Attribute Stats Grid (replaces long prose!) */}
@@ -411,6 +438,15 @@ export default function PlayerCard({
           </div>
         ) : (
           <div className="-mr-1.5 flex items-center">
+            <button
+              type="button"
+              onClick={() => onOpenSkills?.(player)}
+              aria-label={`Skill Advisor untuk ${player.name}`}
+              title="Skill Advisor & Live Form"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-pitch hover:text-accent-dark"
+            >
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
             <button
               type="button"
               onClick={openQuickEdit}

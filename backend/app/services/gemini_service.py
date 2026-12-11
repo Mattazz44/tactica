@@ -13,10 +13,12 @@ import httpx
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
 
 from app.config import DEFAULT_GEMINI_FALLBACK_MODELS, settings
-from app.models import Player
+from app.models import Manager, Player
 from app.schemas import (
     ExtractedPlayer,
+    HalfTimeAdjustResponse,
     IndividualInstruction,
+    ScoutRecommendResponse,
     SquadExtractionSchema,
     StartingXIPlayer,
     SuperSubRecommendation,
@@ -415,6 +417,7 @@ def _serialize_squad_context(squad_players: list[Player]) -> list[dict[str, obje
             "overall_rating": p.overall_rating,
             "primary_position": p.primary_position,
             "playstyle": p.playstyle,
+            "live_form": getattr(p, "live_form", "B") or "B",
             "is_supersub": bool(p.is_supersub),
             "skills": p.skills,
             "key_strengths": p.key_strengths,
@@ -423,11 +426,26 @@ def _serialize_squad_context(squad_players: list[Player]) -> list[dict[str, obje
     ]
 
 
+def _serialize_manager_context(active_manager: Manager | None) -> str:
+    if active_manager is None:
+        return ""
+    profs = active_manager.playstyle_proficiencies
+    prof_text = ", ".join(f"{k}: {v}" for k, v in profs.items()) if profs else "Standard"
+    return (
+        f"\n\nACTIVE MANAGER PROFILE:\n"
+        f"- Name: {active_manager.name}\n"
+        f"- Booster: {active_manager.booster_stat}\n"
+        f"- Team Playstyle Proficiencies: {prof_text}\n"
+        f"Prefer recommending a Team Playstyle where this manager has strong proficiency (>= 80) when tactically viable.\n"
+    )
+
+
 def analyze_match_with_squad(
     match_stats_images: list[ImagePayload],
     gameplay_images: list[ImagePayload],
     squad_players: list[Player],
     notes: str | None = None,
+    active_manager: Manager | None = None,
 ) -> TacticalAnalysisGeminiSchema:
     client = _get_client()
     squad_context = _serialize_squad_context(squad_players)
@@ -457,6 +475,7 @@ def analyze_match_with_squad(
 
     if notes and notes.strip():
         prompt += f"\n\nUSER MATCH CONTEXT NOTES:\n{notes.strip()}"
+    prompt += _serialize_manager_context(active_manager)
 
     contents: list[object] = [prompt]
     for idx, img in enumerate(match_stats_images, start=1):
@@ -475,6 +494,7 @@ def quick_scout_opponent_with_squad(
     opponent_image: ImagePayload,
     squad_players: list[Player],
     notes: str | None = None,
+    active_manager: Manager | None = None,
 ) -> TacticalAnalysisGeminiSchema:
     client = _get_client()
     squad_context = _serialize_squad_context(squad_players)
@@ -501,6 +521,7 @@ def quick_scout_opponent_with_squad(
 
     if notes and notes.strip():
         prompt += f"\n\nPRE-MATCH NOTE:\n{notes.strip()}"
+    prompt += _serialize_manager_context(active_manager)
 
     contents: list[object] = [
         prompt,
@@ -690,3 +711,71 @@ def _parse_structured_response(response: object, schema_cls: type):
         return schema_cls.model_validate_json(cleaned_json)
     except Exception as exc:
         raise GeminiAnalysisError(f"Failed to parse structured JSON output from Gemini: {exc}") from exc
+
+
+def generate_scout_recommendations_with_gemini(
+    squad_players: list[Player],
+    playstyle_filter: str | None = None,
+    position_filter: str | None = None,
+    query: str | None = None,
+    active_manager: Manager | None = None,
+) -> ScoutRecommendResponse:
+    client = _get_client()
+    squad_context = _serialize_squad_context(squad_players)
+    prompt = (
+        "You are Tactica, an eFootball recruitment scout. Inspect the user's current SQLite squad below "
+        "and recommend 4 to 6 real eFootball players (Standard GP, Featured, or Epic cards) NOT already in their squad "
+        "that fill their biggest tactical gap.\n\n"
+        f"CURRENT SQUAD (JSON):\n{json.dumps(squad_context, ensure_ascii=False, indent=2)}\n"
+        f"{_serialize_manager_context(active_manager)}\n"
+        f"FILTERS: playstyle={playstyle_filter or 'Any'}, position={position_filter or 'Any'}, query={query or 'None'}\n\n"
+        "RULES:\n"
+        "1. Set source='gemini'.\n"
+        "2. Write gap_headline, gap_reason, and each candidate's fit_reason in concise Indonesian (no em dashes).\n"
+        "3. key_attrs must contain 3 compact stat strings like ['DEF 93', 'INT 92', 'PHY 90'].\n"
+        "4. Exclude players already owned in CURRENT SQUAD.\n"
+    )
+    parsed = _generate_structured(client, [prompt], ScoutRecommendResponse, temperature=0.25)
+    parsed.source = "gemini"
+    parsed.gap_headline = _sanitize_text(parsed.gap_headline)
+    parsed.gap_reason = _sanitize_text(parsed.gap_reason)
+    for cand in parsed.candidates:
+        cand.fit_reason = _sanitize_text(cand.fit_reason)
+    return parsed
+
+
+def analyze_half_time_with_gemini(
+    match_state: str,
+    score_line: str,
+    current_formation: str,
+    current_playstyle: str,
+    squad_players: list[Player],
+    stats_image: ImagePayload | None = None,
+    active_manager: Manager | None = None,
+) -> HalfTimeAdjustResponse:
+    client = _get_client()
+    squad_context = _serialize_squad_context(squad_players)
+    prompt = (
+        "You are Tactica in HALF-TIME QUICK ADJUSTER mode (120-second eFootball break). "
+        "Give immediate second-half substitutions (prioritizing Super-sub cards from the user's roster) "
+        "and Individual Instruction tweaks.\n\n"
+        f"MATCH STATE: {match_state} (score {score_line}), current setup: {current_formation} {current_playstyle}\n"
+        f"USER SQUAD (JSON):\n{json.dumps(squad_context, ensure_ascii=False, indent=2)}\n"
+        f"{_serialize_manager_context(active_manager)}\n"
+        "RULES:\n"
+        "1. Set source='gemini', match_state and score_line matching input.\n"
+        "2. Provide up to 3 concrete substitutions using exact player names from USER SQUAD (prioritize is_supersub=true).\n"
+        "3. Provide 2 to 3 concrete instruction_changes (action='Aktifkan' or 'Matikan').\n"
+        "4. Write mentality_advice, headline_verdict, reasons, and 3 quick_tips in sharp Indonesian (no em dashes).\n"
+    )
+    contents: list[object] = [prompt]
+    if stats_image is not None:
+        contents.append(f"Half-Time Match Stats Screenshot ({stats_image.filename}):")
+        contents.append(types.Part.from_bytes(data=stats_image.data, mime_type=stats_image.content_type))
+
+    parsed = _generate_structured(client, contents, HalfTimeAdjustResponse, temperature=0.2)
+    parsed.source = "gemini"
+    parsed.headline_verdict = _sanitize_text(parsed.headline_verdict)
+    parsed.mentality_advice = _sanitize_text(parsed.mentality_advice)
+    parsed.quick_tips = [_sanitize_text(t) for t in parsed.quick_tips][:3]
+    return parsed

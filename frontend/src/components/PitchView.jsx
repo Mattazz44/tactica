@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Anchor, ArrowUp, Check, ChevronDown, Shield } from "lucide-react";
+import { Anchor, ArrowUp, Check, ChevronDown, Plus, Shield, ShieldCheck, Trash2, X } from "lucide-react";
 import { updateReportLineup } from "../lib/api";
 import {
   deriveDynamicInstructions,
   evaluatePlaystyleSynergy,
+  FORMATION_OPTIONS,
   getShortPlayerName,
   layoutStartingXI,
+  remapStartingXIToFormation,
 } from "../lib/formations";
 import JerseyBadge from "./JerseyBadge";
 
@@ -17,128 +19,6 @@ const TEAM_PLAYSTYLE_OPTIONS = [
   { name: "Long Ball", hint: "Umpan jauh langsung ke target udara" },
 ];
 
-function PlaystyleCustomDropdown({ value, onChange }) {
-  const [open, setOpen] = useState(false);
-  const [focusedIndex, setFocusedIndex] = useState(() =>
-    Math.max(0, TEAM_PLAYSTYLE_OPTIONS.findIndex((opt) => opt.name === value))
-  );
-  const containerRef = useRef(null);
-  const triggerRef = useRef(null);
-  const optionRefs = useRef([]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onOutsideClick(e) {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
-        setOpen(false);
-      }
-    }
-    function onKeyDown(e) {
-      if (e.key === "Escape") {
-        setOpen(false);
-        triggerRef.current?.focus();
-      } else if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setFocusedIndex((prev) => {
-          const next = (prev + 1) % TEAM_PLAYSTYLE_OPTIONS.length;
-          optionRefs.current[next]?.focus();
-          return next;
-        });
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setFocusedIndex((prev) => {
-          const next = (prev - 1 + TEAM_PLAYSTYLE_OPTIONS.length) % TEAM_PLAYSTYLE_OPTIONS.length;
-          optionRefs.current[next]?.focus();
-          return next;
-        });
-      }
-    }
-    window.addEventListener("mousedown", onOutsideClick);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", onOutsideClick);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  function selectOption(name) {
-    onChange(name);
-    setOpen(false);
-    triggerRef.current?.focus();
-  }
-
-  return (
-    <div ref={containerRef} className="relative inline-block">
-      <button
-        ref={triggerRef}
-        type="button"
-        id="pitch-playstyle-trigger"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls="pitch-playstyle-menu"
-        aria-label={`Team Playstyle: ${value}`}
-        onClick={() => {
-          const idx = Math.max(0, TEAM_PLAYSTYLE_OPTIONS.findIndex((o) => o.name === value));
-          setFocusedIndex(idx);
-          setOpen((prev) => !prev);
-        }}
-        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-surface px-4 text-xs font-semibold text-ink transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:bg-canvas"
-      >
-        <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
-        <span>{value}</span>
-        <ChevronDown
-          className={`h-3.5 w-3.5 text-ink-muted transition-transform duration-200 ${
-            open ? "rotate-180 text-ink" : ""
-          }`}
-          aria-hidden="true"
-        />
-      </button>
-
-      {open && (
-        <div
-          id="pitch-playstyle-menu"
-          role="listbox"
-          aria-label="Pilih Team Playstyle"
-          className="absolute left-0 top-[calc(100%+8px)] z-50 w-64 rounded-xl border border-line bg-surface p-1.5 shadow-popover"
-        >
-          {TEAM_PLAYSTYLE_OPTIONS.map((opt, idx) => {
-            const isActive = opt.name === value;
-            return (
-              <button
-                key={opt.name}
-                ref={(el) => {
-                  optionRefs.current[idx] = el;
-                }}
-                type="button"
-                role="option"
-                aria-selected={isActive}
-                tabIndex={focusedIndex === idx ? 0 : -1}
-                onClick={() => selectOption(opt.name)}
-                className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition-colors ${
-                  isActive
-                    ? "bg-pitch/70 text-ink"
-                    : "text-ink hover:bg-canvas"
-                }`}
-              >
-                <div className="min-w-0">
-                  <p className={`truncate text-xs ${isActive ? "font-semibold" : "font-medium"}`}>
-                    {opt.name}
-                  </p>
-                  <p className="truncate text-[11px] text-ink-muted">{opt.hint}</p>
-                </div>
-                {isActive && (
-                  <Check className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Clean 4-3-3 demo lineup matching 03_Pitch_Formasi when SQLite has fewer than 11 players
 const DEMO_STARTING_XI = [
   { position_slot: "GK", player_name: "Courtois", overall_rating: 89, playstyle: "Defensive Goalkeeper", tactical_role_reason: "Solid shot-stopping and box command." },
   { position_slot: "LB", player_name: "T. Hernández", overall_rating: 86, playstyle: "Offensive Full-back", tactical_role_reason: "Overlaps rapidly on left transitions." },
@@ -165,6 +45,123 @@ const DEMO_INSTRUCTIONS = [
   { instruction_type: "Counter Target", player_name: "K. Mbappé", reason: "Tetap di garis depan untuk transisi kilat." },
   { instruction_type: "Anchoring", player_name: "Rodri", reason: "Menjaga poros tengah di depan duet bek tengah." },
 ];
+
+function CustomOptionDropdown({
+  id,
+  ariaLabel,
+  triggerContent,
+  triggerClassName,
+  options,
+  value,
+  onChange,
+  menuWidthClass = "w-64",
+}) {
+  const [open, setOpen] = useState(false);
+  const [focusedIndex, setFocusedIndex] = useState(() =>
+    Math.max(0, options.findIndex((opt) => opt.value === value))
+  );
+  const containerRef = useRef(null);
+  const triggerRef = useRef(null);
+  const optionRefs = useRef([]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onOutsideClick(e) {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    }
+    function onKeyDown(e) {
+      if (e.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setFocusedIndex((prev) => {
+          const next = (prev + 1) % options.length;
+          optionRefs.current[next]?.focus();
+          return next;
+        });
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setFocusedIndex((prev) => {
+          const next = (prev - 1 + options.length) % options.length;
+          optionRefs.current[next]?.focus();
+          return next;
+        });
+      }
+    }
+    window.addEventListener("mousedown", onOutsideClick);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onOutsideClick);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, options.length]);
+
+  return (
+    <div ref={containerRef} className="relative inline-block">
+      <button
+        ref={triggerRef}
+        type="button"
+        id={`${id}-trigger`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={`${id}-menu`}
+        aria-label={ariaLabel}
+        onClick={() => {
+          const idx = Math.max(0, options.findIndex((o) => o.value === value));
+          setFocusedIndex(idx);
+          setOpen((prev) => !prev);
+        }}
+        className={triggerClassName}
+      >
+        {triggerContent(open)}
+      </button>
+
+      {open && (
+        <div
+          id={`${id}-menu`}
+          role="listbox"
+          aria-label={ariaLabel}
+          className={`absolute left-0 top-[calc(100%+8px)] z-50 ${menuWidthClass} rounded-xl border border-line bg-surface p-1.5 shadow-popover`}
+        >
+          {options.map((opt, idx) => {
+            const isActive = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                ref={(el) => {
+                  optionRefs.current[idx] = el;
+                }}
+                type="button"
+                role="option"
+                aria-selected={isActive}
+                tabIndex={focusedIndex === idx ? 0 : -1}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                  triggerRef.current?.focus();
+                }}
+                className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition-colors ${
+                  isActive ? "bg-pitch/70 text-ink" : "text-ink hover:bg-canvas"
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className={`truncate text-xs ${isActive ? "font-semibold" : "font-medium"}`}>
+                    {opt.label}
+                  </p>
+                  {opt.hint && <p className="truncate text-[11px] text-ink-muted">{opt.hint}</p>}
+                </div>
+                {isActive && <Check className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function buildXIModelFromSquad(squadPlayers) {
   const slots = ["GK", "LB", "LCB", "RCB", "RB", "DMF", "LCMF", "RCMF", "LWF", "RWF", "CF"];
@@ -225,38 +222,44 @@ function buildXIModelFromSquad(squadPlayers) {
       impact_reason: p.key_strengths || "Opsi pergantian babak kedua.",
     }));
 
-  const cf = xi.find((p) => p.position_slot === "CF");
-  const dmf = xi.find((p) => p.position_slot === "DMF");
-  const instructions = [];
-  if (cf) {
-    instructions.push({
-      instruction_type: "Counter Target",
-      player_name: cf.player_name,
-      reason: "Menjaga ancaman serangan balik di garis pertahanan lawan.",
-    });
-  }
-  if (dmf) {
-    instructions.push({
-      instruction_type: "Anchoring",
-      player_name: dmf.player_name,
-      reason: "Menjaga poros tengah di depan duet bek tengah.",
-    });
-  }
+  const instructions = deriveDynamicInstructions(xi, "Long Ball Counter");
   return { xi, bench, instructions };
 }
 
 export default function PitchView({
   activeReport,
   squadPlayers = [],
+  activeManager = null,
+  gamePlans = [],
+  activeGamePlan = null,
+  pendingHalfTimeSubs = null,
+  onConsumeHalfTimeSubs,
+  onSelectGamePlan,
+  onSaveGamePlan,
+  onDeleteGamePlan,
+  onOpenManagersModal,
+  onPitchContextChange,
   onReportUpdated,
   onRegisterPrimaryAction,
   onAddNotification,
   onOpenSquad,
 }) {
   const sourceState = useMemo(() => {
+    if (activeGamePlan && activeGamePlan.starting_xi?.length === 11) {
+      return {
+        mode: "plan",
+        planId: activeGamePlan.id,
+        formation: activeGamePlan.formation || "4-3-3",
+        playstyle: activeGamePlan.team_playstyle || "Long Ball Counter",
+        xi: activeGamePlan.starting_xi,
+        bench: activeGamePlan.super_subs || [],
+        instructions: activeGamePlan.individual_instructions || [],
+      };
+    }
     if (activeReport && activeReport.starting_xi?.length === 11) {
       return {
         mode: "report",
+        planId: null,
         formation: activeReport.recommended_formation || "4-3-3",
         playstyle: activeReport.recommended_team_playstyle?.playstyle || "Long Ball Counter",
         xi: activeReport.starting_xi,
@@ -268,6 +271,7 @@ export default function PitchView({
       const built = buildXIModelFromSquad(squadPlayers);
       return {
         mode: "squad",
+        planId: null,
         formation: "4-3-3",
         playstyle: "Long Ball Counter",
         xi: built.xi,
@@ -277,16 +281,18 @@ export default function PitchView({
     }
     return {
       mode: "demo",
+      planId: null,
       formation: "4-3-3",
       playstyle: "Long Ball Counter",
       xi: DEMO_STARTING_XI,
       bench: DEMO_BENCH,
       instructions: DEMO_INSTRUCTIONS,
     };
-  }, [activeReport, squadPlayers]);
+  }, [activeGamePlan, activeReport, squadPlayers]);
 
   const [workingXI, setWorkingXI] = useState(sourceState.xi);
   const [workingBench, setWorkingBench] = useState(sourceState.bench);
+  const [selectedFormation, setSelectedFormation] = useState(sourceState.formation);
   const [selectedPlaystyle, setSelectedPlaystyle] = useState(sourceState.playstyle);
   const [playstyleOverridden, setPlaystyleOverridden] = useState(false);
   const [swapSource, setSwapSource] = useState(null);
@@ -294,14 +300,96 @@ export default function PitchView({
   const [barsAnimated, setBarsAnimated] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
+  const [planModalOpen, setPlanModalOpen] = useState(false);
+  const [planNameDraft, setPlanNameDraft] = useState("");
+  const consumedHalfTimeRef = useRef(null);
 
   useEffect(() => {
     setWorkingXI(sourceState.xi);
     setWorkingBench(sourceState.bench);
+    setSelectedFormation(sourceState.formation);
     setSelectedPlaystyle(sourceState.playstyle);
     setPlaystyleOverridden(false);
     setSwapSource(null);
   }, [sourceState]);
+
+  // Apply Half-Time substitutions cleanly when user clicks "Terapkan ke Pitch" from Match Analyzer
+  useEffect(() => {
+    if (!pendingHalfTimeSubs || pendingHalfTimeSubs.length === 0) return;
+    if (consumedHalfTimeRef.current === pendingHalfTimeSubs) return;
+    consumedHalfTimeRef.current = pendingHalfTimeSubs;
+
+    const nextXI = workingXI.map((p) => ({ ...p }));
+    const nextBench = workingBench.map((b) => ({ ...b }));
+    const swappedNames = [];
+    const swappedKeys = [];
+
+    for (const sub of pendingHalfTimeSubs) {
+      const xiIdx = nextXI.findIndex(
+        (p) => p.player_name.toLowerCase() === String(sub.sub_out || "").toLowerCase()
+      );
+      if (xiIdx === -1) continue;
+
+      const starter = nextXI[xiIdx];
+      const benchIdx = nextBench.findIndex(
+        (b) => b.player_name.toLowerCase() === String(sub.sub_in || "").toLowerCase()
+      );
+
+      if (benchIdx !== -1) {
+        const incoming = nextBench[benchIdx];
+        nextXI[xiIdx] = {
+          position_slot: starter.position_slot,
+          player_name: incoming.player_name,
+          overall_rating: incoming.overall_rating,
+          playstyle: incoming.playstyle,
+          tactical_role_reason: sub.reason || starter.tactical_role_reason,
+        };
+        nextBench[benchIdx] = {
+          ...incoming,
+          position_slot: starter.position_slot,
+          player_name: starter.player_name,
+          overall_rating: starter.overall_rating,
+          playstyle: starter.playstyle,
+          is_supersub: false,
+        };
+        swappedNames.push(incoming.player_name);
+        swappedKeys.push(`xi-${xiIdx}`, `bench-${benchIdx}`);
+      } else {
+        const squadMatch = squadPlayers.find(
+          (p) => p.name.toLowerCase() === String(sub.sub_in || "").toLowerCase()
+        );
+        if (squadMatch) {
+          nextXI[xiIdx] = {
+            position_slot: starter.position_slot,
+            player_name: squadMatch.name,
+            overall_rating: squadMatch.overall_rating,
+            playstyle: squadMatch.playstyle,
+            tactical_role_reason: sub.reason || starter.tactical_role_reason,
+          };
+          swappedNames.push(squadMatch.name);
+          swappedKeys.push(`xi-${xiIdx}`);
+        }
+      }
+    }
+
+    if (swappedNames.length > 0) {
+      setWorkingXI(nextXI);
+      setWorkingBench(nextBench);
+      setRecentSwaps(swappedKeys);
+      setPlaystyleOverridden(true);
+      setStatusMsg(`Pergantian Half-Time (${swappedNames.join(", ")}) diterapkan ke Pitch.`);
+    }
+    onConsumeHalfTimeSubs?.();
+  }, [pendingHalfTimeSubs, workingXI, workingBench, squadPlayers, onConsumeHalfTimeSubs]);
+
+  useEffect(() => {
+    if (!planModalOpen) return;
+    function onKeyDown(e) {
+      if (e.key === "Escape") setPlanModalOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [planModalOpen]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => setBarsAnimated(true));
@@ -314,6 +402,32 @@ export default function PitchView({
     return () => clearTimeout(timer);
   }, [recentSwaps]);
 
+  useEffect(() => {
+    onPitchContextChange?.({
+      formation: selectedFormation,
+      playstyle: selectedPlaystyle,
+      xi: workingXI,
+      bench: workingBench,
+    });
+  }, [onPitchContextChange, selectedFormation, selectedPlaystyle, workingXI, workingBench]);
+
+  const squadFormByName = useMemo(() => {
+    const map = new Map();
+    for (const p of squadPlayers) {
+      map.set(String(p.name || "").toLowerCase().trim(), String(p.live_form || "B").toUpperCase());
+    }
+    return map;
+  }, [squadPlayers]);
+
+  const outOfFormStarters = useMemo(
+    () =>
+      workingXI.filter((p) => {
+        const f = squadFormByName.get(String(p.player_name || "").toLowerCase().trim());
+        return f === "D" || f === "E";
+      }),
+    [workingXI, squadFormByName]
+  );
+
   const nodes = useMemo(() => layoutStartingXI(workingXI, "vertical"), [workingXI]);
   const synergyRows = useMemo(
     () => evaluatePlaystyleSynergy(workingXI, selectedPlaystyle),
@@ -321,17 +435,27 @@ export default function PitchView({
   );
 
   const activeInstructions = useMemo(() => {
-    if (!playstyleOverridden && sourceState.mode === "report" && sourceState.instructions.length > 0) {
+    if (!playstyleOverridden && sourceState.instructions.length > 0) {
       return sourceState.instructions;
     }
     return deriveDynamicInstructions(workingXI, selectedPlaystyle);
-  }, [playstyleOverridden, sourceState.mode, sourceState.instructions, workingXI, selectedPlaystyle]);
+  }, [playstyleOverridden, sourceState.instructions, workingXI, selectedPlaystyle]);
+
+  const managerProficiency = useMemo(() => {
+    if (!activeManager?.playstyle_proficiencies) return null;
+    return activeManager.playstyle_proficiencies[selectedPlaystyle] ?? null;
+  }, [activeManager, selectedPlaystyle]);
 
   const collectiveStrength = useMemo(() => {
     const all = [...workingXI, ...workingBench];
     const sum = all.reduce((acc, p) => acc + Number(p.overall_rating || 85), 0);
-    return Math.round(sum * 2.18);
-  }, [workingXI, workingBench]);
+    const base = Math.round(sum * 2.18);
+    if (managerProficiency === null) return base;
+    if (managerProficiency >= 85) return base + 28;
+    if (managerProficiency >= 80) return base + 14;
+    if (managerProficiency < 72) return Math.max(2500, base - 24);
+    return base;
+  }, [workingXI, workingBench, managerProficiency]);
 
   const instructionsMap = useMemo(() => {
     const map = new Map();
@@ -341,6 +465,14 @@ export default function PitchView({
     }
     return map;
   }, [activeInstructions]);
+
+  function handleFormationChange(nextForm) {
+    setSelectedFormation(nextForm);
+    setWorkingXI((prev) => remapStartingXIToFormation(prev, nextForm));
+    setPlaystyleOverridden(true);
+    setSwapSource(null);
+    setStatusMsg(`Formasi diubah ke ${nextForm} dan 11 pemain dipetakan ulang otomatis.`);
+  }
 
   function handlePlaystyleChange(nextStyle) {
     setSelectedPlaystyle(nextStyle);
@@ -401,6 +533,34 @@ export default function PitchView({
     setSwapSource(null);
   }
 
+  async function handleSavePresetSubmit(e) {
+    e.preventDefault();
+    const cleanName = planNameDraft.trim();
+    if (!cleanName || !onSaveGamePlan) return;
+    setSaving(true);
+    try {
+      await onSaveGamePlan({
+        name: cleanName,
+        formation: selectedFormation,
+        team_playstyle: selectedPlaystyle,
+        manager_id: activeManager?.id || null,
+        starting_xi: workingXI,
+        super_subs: workingBench,
+        individual_instructions: activeInstructions,
+        is_active: true,
+      });
+      setPlanModalOpen(false);
+      setPlanNameDraft("");
+      const msg = `Game Plan "${cleanName}" (${selectedFormation} ${selectedPlaystyle}) tersimpan`;
+      setStatusMsg(msg);
+      onAddNotification?.(msg);
+    } catch (err) {
+      setStatusMsg(err.message || "Gagal menyimpan Game Plan.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   useEffect(() => {
     onRegisterPrimaryAction?.({
       label: saving ? "Menyimpan..." : "Simpan lineup",
@@ -408,14 +568,39 @@ export default function PitchView({
       onClick: async () => {
         setSaving(true);
         try {
-          if (activeReport?.report_id) {
+          if (activeGamePlan && onSaveGamePlan) {
+            await onSaveGamePlan({
+              name: activeGamePlan.name,
+              formation: selectedFormation,
+              team_playstyle: selectedPlaystyle,
+              manager_id: activeManager?.id || null,
+              starting_xi: workingXI,
+              super_subs: workingBench,
+              individual_instructions: activeInstructions,
+              is_active: true,
+            });
+          } else if (activeReport?.report_id) {
             const updated = await updateReportLineup(activeReport.report_id, {
               starting_xi: workingXI,
               super_subs: workingBench,
+              recommended_formation: selectedFormation,
+              recommended_playstyle: selectedPlaystyle,
+              individual_instructions: activeInstructions,
             });
             onReportUpdated?.(updated);
+          } else if (onSaveGamePlan) {
+            await onSaveGamePlan({
+              name: "Plan A · Utama",
+              formation: selectedFormation,
+              team_playstyle: selectedPlaystyle,
+              manager_id: activeManager?.id || null,
+              starting_xi: workingXI,
+              super_subs: workingBench,
+              individual_instructions: activeInstructions,
+              is_active: true,
+            });
           }
-          const msg = `Formasi ${sourceState.formation} ${selectedPlaystyle} disimpan`;
+          const msg = `Formasi ${selectedFormation} ${selectedPlaystyle} disimpan`;
           setStatusMsg(msg);
           onAddNotification?.(msg);
         } catch (err) {
@@ -428,16 +613,28 @@ export default function PitchView({
   }, [
     onRegisterPrimaryAction,
     saving,
+    activeGamePlan,
     activeReport,
+    activeManager,
     workingXI,
     workingBench,
-    sourceState.formation,
+    activeInstructions,
+    selectedFormation,
     selectedPlaystyle,
+    onSaveGamePlan,
     onReportUpdated,
     onAddNotification,
   ]);
 
   const legendItems = activeInstructions.slice(0, 3);
+  const formationDropdownItems = useMemo(
+    () => FORMATION_OPTIONS.map((f) => ({ value: f.id, label: `Formasi ${f.label}`, hint: f.hint })),
+    []
+  );
+  const playstyleDropdownItems = useMemo(
+    () => TEAM_PLAYSTYLE_OPTIONS.map((p) => ({ value: p.name, label: p.name, hint: p.hint })),
+    []
+  );
 
   return (
     <div className="space-y-4">
@@ -457,7 +654,7 @@ export default function PitchView({
         </div>
       )}
 
-      {/* 2-Column Workspace matching 03_Pitch_Formasi */}
+      {/* 2-Column Workspace */}
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-11">
         {/* LEFT COLUMN: 2D Pastel-Mint Tactical Pitch + External Tactical Legend Bar */}
         <section
@@ -475,15 +672,12 @@ export default function PitchView({
               <line x1="16" y1="338" x2="508" y2="338" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
               <circle cx="262" cy="338" r="58" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
               <circle cx="262" cy="338" r="3.5" fill="#FFFFFF" />
-              {/* Top penalty area */}
               <rect x="136" y="16" width="252" height="92" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
               <rect x="200" y="16" width="124" height="34" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" />
-              {/* Bottom penalty area with generous breathing room around GK */}
               <rect x="136" y="544" width="252" height="116" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.95" />
               <rect x="200" y="618" width="124" height="42" stroke="#FFFFFF" strokeWidth="1.5" strokeOpacity="0.9" />
             </svg>
 
-            {/* 11 Interactive Starting XI Nodes */}
             {nodes.map((node) => {
               const { player, index } = node;
               const isSelected = swapSource?.group === "xi" && swapSource?.index === index;
@@ -493,6 +687,8 @@ export default function PitchView({
               const isAnc = inst?.instruction_type === "Anchoring";
               const isDef = inst?.instruction_type === "Defensive";
               const isOff = inst?.instruction_type === "Offensive";
+              const liveForm = squadFormByName.get(String(player.player_name || "").toLowerCase().trim());
+              const isLowForm = liveForm === "D" || liveForm === "E";
 
               return (
                 <button
@@ -529,7 +725,21 @@ export default function PitchView({
                       {player.overall_rating}
                     </span>
 
-                    {/* Visual Individual Instruction Badge pinned top-left (-top-2 -left-2 z-20) */}
+                    {/* Low Live Form warning badge (D/E) top-right */}
+                    {isLowForm && (
+                      <span
+                        title={`Live Update Form ${liveForm} - pertimbangkan rotasi dari Bench`}
+                        className={`absolute -right-2 -top-2 z-20 inline-flex h-5 w-5 items-center justify-center rounded-full border border-white font-mono text-[9.5px] font-bold ${
+                          liveForm === "E"
+                            ? "bg-[#DC2626] text-white"
+                            : "bg-supersub-bg text-supersub-ink"
+                        }`}
+                      >
+                        {liveForm}
+                      </span>
+                    )}
+
+                    {/* Individual Instruction Badge pinned top-left (-top-2 -left-2 z-20) */}
                     {isCtr && (
                       <span
                         title={`Counter Target: ${inst.reason}`}
@@ -576,7 +786,7 @@ export default function PitchView({
                     )}
                   </span>
 
-                  <span className="max-w-[104px] truncate rounded px-1 text-center text-[11.5px] font-semibold leading-tight text-ink">
+                  <span className="max-w-[78px] truncate rounded px-1 text-center text-[11px] font-semibold leading-tight text-ink sm:max-w-[100px] sm:text-[11.5px]">
                     {getShortPlayerName(player.player_name)}
                   </span>
                 </button>
@@ -584,7 +794,7 @@ export default function PitchView({
             })}
           </div>
 
-          {/* Tactical Instruction Legend placed cleanly OUTSIDE the pitch box (zero GK overlap!) */}
+          {/* External Tactical Instruction Legend Bar */}
           {legendItems.length > 0 && (
             <div
               aria-label="Legenda instruksi individu"
@@ -623,36 +833,151 @@ export default function PitchView({
           )}
         </section>
 
-        {/* RIGHT COLUMN: Formation Header + Playstyle + Collective Strength + Line Synergy + Bench */}
-        <section className="space-y-6 lg:col-span-7">
-          {/* Header Row */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-[26px] font-bold tracking-tight text-ink">
-                  Formasi {sourceState.formation}
-                </h1>
+        {/* RIGHT COLUMN: Formation & Playstyle Controls + Game Plans + Line Synergy + Bench */}
+        <section className="space-y-5 lg:col-span-7">
+          {/* Header Row: Custom Formation Dropdown + Custom Playstyle Dropdown + Collective Strength */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <CustomOptionDropdown
+                  id="pitch-formation"
+                  ariaLabel={`Pilih Formasi: ${selectedFormation}`}
+                  options={formationDropdownItems}
+                  value={selectedFormation}
+                  onChange={handleFormationChange}
+                  menuWidthClass="w-60"
+                  triggerClassName="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-1.5 text-[24px] font-bold tracking-tight text-ink transition-colors hover:bg-surface"
+                  triggerContent={(open) => (
+                    <>
+                      <span>Formasi {selectedFormation}</span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-ink-muted transition-transform duration-200 ${
+                          open ? "rotate-180 text-ink" : ""
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </>
+                  )}
+                />
 
-                {/* Custom Team Playstyle Dropdown (zero native OS select!) */}
-                <PlaystyleCustomDropdown
+                <CustomOptionDropdown
+                  id="pitch-playstyle"
+                  ariaLabel={`Team Playstyle: ${selectedPlaystyle}`}
+                  options={playstyleDropdownItems}
                   value={selectedPlaystyle}
                   onChange={handlePlaystyleChange}
+                  menuWidthClass="w-64"
+                  triggerClassName="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-surface px-4 text-xs font-semibold text-ink transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:bg-canvas"
+                  triggerContent={(open) => (
+                    <>
+                      <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
+                      <span>{selectedPlaystyle}</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 text-ink-muted transition-transform duration-200 ${
+                          open ? "rotate-180 text-ink" : ""
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </>
+                  )}
                 />
               </div>
 
-              {/* Collective Strength Badge */}
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 text-xs">
-                <span className="font-medium text-ink-muted">Collective Strength:</span>
-                <span className="font-mono text-[13px] font-bold text-ink tabular-nums">
-                  {collectiveStrength}
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenManagersModal}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors ${
+                    managerProficiency !== null && managerProficiency < 75
+                      ? "border-amber-300 bg-supersub-bg text-supersub-ink"
+                      : "border-line bg-surface text-ink hover:bg-muted"
+                  }`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-accent-dark" aria-hidden="true" />
+                  <span>
+                    {activeManager
+                      ? `${activeManager.name}${managerProficiency ? ` (${managerProficiency})` : ""}`
+                      : "Pilih Manager"}
+                  </span>
+                </button>
+
+                <div className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs">
+                  <span className="font-medium text-ink-muted">Strength:</span>
+                  <span className="font-mono text-[13px] font-bold text-ink tabular-nums">
+                    {collectiveStrength}
+                  </span>
+                </div>
               </div>
             </div>
 
-            <p className="text-[13.5px] text-ink-muted">
+            {/* Compact Multi-Game Plan Preset Strip */}
+            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
+              {gamePlans.map((plan) => {
+                const isActivePlan = activeGamePlan?.id === plan.id;
+                return (
+                  <div
+                    key={plan.id}
+                    className={`inline-flex shrink-0 items-center rounded-full border transition-colors ${
+                      isActivePlan
+                        ? "border-ink bg-ink text-white"
+                        : "border-line bg-surface text-ink hover:bg-muted"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectGamePlan?.(plan)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 pl-3.5 pr-2 text-xs font-semibold"
+                    >
+                      <span>{plan.name}</span>
+                      <span
+                        className={`font-mono text-[10.5px] ${
+                          isActivePlan ? "text-[#94A3B8]" : "text-ink-muted"
+                        }`}
+                      >
+                        {plan.formation}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Hapus Game Plan ${plan.name}`}
+                      onClick={() => onDeleteGamePlan?.(plan.id)}
+                      className={`inline-flex h-11 w-11 items-center justify-center rounded-r-full transition-colors ${
+                        isActivePlan
+                          ? "text-[#94A3B8] hover:text-white"
+                          : "text-ink-muted hover:text-red-700"
+                      }`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanNameDraft(`Plan ${String.fromCharCode(65 + gamePlans.length)} · ${selectedFormation}`);
+                  setPlanModalOpen(true);
+                }}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-dashed border-line-strong bg-surface px-3.5 text-xs font-medium text-ink-muted transition-colors hover:border-ink hover:text-ink"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Simpan Slot Plan</span>
+              </button>
+            </div>
+
+            <p
+              className={`text-[13px] ${
+                outOfFormStarters.length > 0 && !swapSource && !statusMsg
+                  ? "font-medium text-[#92400E]"
+                  : "text-ink-muted"
+              }`}
+            >
               {swapSource
                 ? "Pemain terpilih. Sekarang tap pemain lain di pitch atau di daftar Bench untuk menukar posisi."
-                : statusMsg || "Tap satu pemain di pitch, lalu tap pemain lain atau bench untuk menukar posisi."}
+                : outOfFormStarters.length > 0 && !statusMsg
+                  ? `${outOfFormStarters.length} starter sedang kondisi D/E (${outOfFormStarters.map((p) => getShortPlayerName(p.player_name)).join(", ")}). Pertimbangkan rotasi dari Bench.`
+                  : statusMsg || "Tap satu pemain di pitch, lalu tap pemain lain atau bench untuk menukar posisi."}
             </p>
             {statusMsg && !swapSource && (
               <span role="status" className="sr-only">
@@ -668,13 +993,8 @@ export default function PitchView({
             </h2>
             <div className="divide-y divide-muted">
               {synergyRows.map((row) => (
-                <div
-                  key={row.line}
-                  className="flex items-center gap-4 py-2.5 sm:gap-5"
-                >
-                  <span className="w-20 shrink-0 text-sm font-semibold text-ink">
-                    {row.line}
-                  </span>
+                <div key={row.line} className="flex items-center gap-4 py-2.5 sm:gap-5">
+                  <span className="w-20 shrink-0 text-sm font-semibold text-ink">{row.line}</span>
                   <div className="h-[5px] flex-1 overflow-hidden rounded-full bg-line">
                     <div
                       className={`h-full rounded-full transition-[width,background-color] duration-500 ease-out ${
@@ -764,6 +1084,74 @@ export default function PitchView({
           </section>
         </section>
       </div>
+
+      {/* Save Game Plan Slot Modal */}
+      {planModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-plan-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPlanModalOpen(false);
+          }}
+        >
+          <div className="panel w-full max-w-md p-6 shadow-popover">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="save-plan-modal-title" className="text-base font-bold text-ink">
+                  Simpan Slot Game Plan
+                </h2>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Simpan susunan {selectedFormation} · {selectedPlaystyle} ke preset database lokal.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlanModalOpen(false)}
+                aria-label="Tutup dialog simpan plan"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-muted hover:bg-muted hover:text-ink"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePresetSubmit} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="game-plan-name" className="block text-xs font-medium text-ink">
+                  Nama Game Plan
+                </label>
+                <input
+                  id="game-plan-name"
+                  type="text"
+                  required
+                  value={planNameDraft}
+                  onChange={(e) => setPlanNameDraft(e.target.value)}
+                  placeholder="contoh: Plan A · Division 1, Anti-Possession"
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPlanModalOpen(false)}
+                  className="min-h-[44px] rounded-full border border-line bg-surface px-4 text-xs font-medium text-ink hover:bg-muted"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || !planNameDraft.trim()}
+                  className="min-h-[44px] rounded-full bg-ink px-5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  {saving ? "Menyimpan..." : "Simpan Preset"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

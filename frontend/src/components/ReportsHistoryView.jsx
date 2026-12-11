@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Check, Pencil, Trash2, X } from "lucide-react";
 
+const OPPONENT_FORMATIONS = ["", "4-2-1-3", "4-3-3", "4-2-3-1", "4-4-2", "3-5-2", "5-2-1-2"];
+const OPPONENT_PLAYSTYLES = [
+  "",
+  "Quick Counter",
+  "Long Ball Counter",
+  "Possession Game",
+  "Out Wide",
+  "Long Ball",
+];
+
 const PERIOD_FILTERS = [
   { id: "all", label: "Semua Laga" },
   { id: "last10", label: "10 Terakhir" },
@@ -65,7 +75,14 @@ export default function ReportsHistoryView({
 }) {
   const [period, setPeriod] = useState("all");
   const [editingId, setEditingId] = useState(null);
-  const [draft, setDraft] = useState({ match_result: "Win", score_for: "", score_against: "", result_notes: "" });
+  const [draft, setDraft] = useState({
+    match_result: "Win",
+    score_for: "",
+    score_against: "",
+    opponent_formation: "",
+    opponent_playstyle: "",
+    result_notes: "",
+  });
   const [savingId, setSavingId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [barsReady, setBarsReady] = useState(false);
@@ -99,6 +116,7 @@ export default function ReportsHistoryView({
   const bestFormation = analytics?.most_effective_formation || "-";
   const bestPlaystyle = analytics?.best_team_playstyle || "Belum tercatat";
   const bestRecord = analytics?.most_effective_formation_record || "Catat skor untuk melacak efektivitas";
+  const opponentMatchups = analytics?.opponent_matchups || [];
 
   function startEdit(report) {
     setEditingId(report.report_id);
@@ -109,6 +127,8 @@ export default function ReportsHistoryView({
         report.score_against !== null && report.score_against !== undefined
           ? String(report.score_against)
           : "",
+      opponent_formation: report.opponent_formation || "",
+      opponent_playstyle: report.opponent_playstyle || "",
       result_notes: report.result_notes || "",
     });
   }
@@ -121,6 +141,8 @@ export default function ReportsHistoryView({
         match_result: draft.match_result,
         score_for: draft.score_for === "" ? null : Number(draft.score_for),
         score_against: draft.score_against === "" ? null : Number(draft.score_against),
+        opponent_formation: draft.opponent_formation || null,
+        opponent_playstyle: draft.opponent_playstyle || null,
         result_notes: draft.result_notes.trim() || null,
       });
       setEditingId(null);
@@ -275,6 +297,49 @@ export default function ReportsHistoryView({
         </div>
       </section>
 
+      {/* Opponent Matchup Insights Strip (shown cleanly only when real opponent matchups are logged) */}
+      {opponentMatchups.length > 0 && (
+        <section aria-label="Pola matchup lawan" className="panel p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+              POLA MATCHUP LAWAN
+            </h2>
+            <span className="text-xs text-ink-muted">
+              Berdasarkan laga yang mencatat formasi &amp; gaya main lawan
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {opponentMatchups.map((m) => (
+              <div
+                key={m.opponent_label}
+                className="flex flex-col justify-between gap-2 rounded-xl border border-line bg-canvas p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-semibold text-ink">
+                    vs {m.opponent_label}
+                  </span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                      m.win_rate >= 60
+                        ? "bg-pitch text-accent-dark"
+                        : m.win_rate >= 40
+                          ? "bg-supersub-bg text-supersub-ink"
+                          : "bg-[#FEE2E2] text-[#9F1239]"
+                    }`}
+                  >
+                    {Math.round(m.win_rate)}% WR
+                  </span>
+                </div>
+                <p className="font-mono text-[11px] text-ink-muted tabular-nums">
+                  {m.wins}W-{m.draws}D-{m.losses}L ({m.matches} laga)
+                  {m.best_counter_formation ? ` · Counter: ${m.best_counter_formation}` : ""}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Error / Loading / Empty / Minimalist Table */}
       {loading ? (
         <div role="status" className="panel p-6 text-sm text-ink-muted">
@@ -344,7 +409,7 @@ export default function ReportsHistoryView({
 
                       <td className="whitespace-nowrap px-4 py-4">
                         {isEditing ? (
-                          <form onSubmit={(e) => saveResult(e, report.report_id)} className="flex items-center gap-1.5">
+                          <form onSubmit={(e) => saveResult(e, report.report_id)} className="flex flex-wrap items-center gap-1.5">
                             <select
                               aria-label="Hasil laga"
                               value={draft.match_result}
@@ -376,6 +441,32 @@ export default function ReportsHistoryView({
                               onChange={(e) => setDraft({ ...draft, score_against: e.target.value })}
                               className="min-h-[44px] w-12 rounded-lg border border-line bg-surface px-2 text-center font-mono text-xs"
                             />
+                            <select
+                              aria-label="Formasi lawan"
+                              value={draft.opponent_formation}
+                              onChange={(e) => setDraft({ ...draft, opponent_formation: e.target.value })}
+                              className="min-h-[44px] rounded-lg border border-line bg-surface px-2 font-mono text-xs text-ink"
+                            >
+                              <option value="">Form. Lawan</option>
+                              {OPPONENT_FORMATIONS.filter(Boolean).map((f) => (
+                                <option key={f} value={f}>
+                                  vs {f}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              aria-label="Playstyle lawan"
+                              value={draft.opponent_playstyle}
+                              onChange={(e) => setDraft({ ...draft, opponent_playstyle: e.target.value })}
+                              className="min-h-[44px] rounded-lg border border-line bg-surface px-2 text-xs text-ink"
+                            >
+                              <option value="">Style Lawan</option>
+                              {OPPONENT_PLAYSTYLES.filter(Boolean).map((s) => (
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
+                              ))}
+                            </select>
                             <button
                               type="submit"
                               disabled={savingId === report.report_id}
@@ -431,6 +522,11 @@ export default function ReportsHistoryView({
                       </td>
 
                       <td className="max-w-md px-4 py-4 text-[13px] leading-relaxed text-[#475569]">
+                        {report.opponent_formation && (
+                          <span className="mb-1 inline-flex rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-ink">
+                            vs {report.opponent_formation} {report.opponent_playstyle || ""}
+                          </span>
+                        )}
                         <p className="line-clamp-2">
                           {report.result_notes || report.match_diagnosis}
                         </p>

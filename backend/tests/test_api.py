@@ -571,3 +571,210 @@ def test_gemini_fallback_raises_only_when_all_four_models_fail():
         "gemini-2.5-flash-lite",
         "gemini-2.5-flash-lite",
     ]
+
+
+def test_v3_migrations_live_form_and_thesportsdb_key_123(client: TestClient, tmp_path):
+    assert "/123/searchplayers.php" in THESPORTSDB_SEARCH_URL
+
+    # Verify live_form CRUD persistence on /api/squad
+    with patch("app.routers.squad.fetch_player_image", new=AsyncMock(return_value=None)):
+        created = client.post(
+            "/api/squad",
+            json={
+                "name": "J. Musiala",
+                "overall_rating": 99,
+                "primary_position": "AMF",
+                "playstyle": "Hole Player",
+                "key_strengths": "Tight-space dribbling in half-spaces.",
+                "live_form": "A",
+            },
+        )
+    assert created.status_code == 200
+    player = created.json()
+    assert player["live_form"] == "A"
+
+    patched = client.patch(f"/api/squad/{player['id']}", json={"live_form": "D"})
+    assert patched.status_code == 200
+    assert patched.json()["live_form"] == "D"
+
+
+def test_managers_and_game_plans_crud(client: TestClient):
+    m1 = client.post(
+        "/api/managers",
+        json={
+            "name": "D. Deschamps",
+            "booster_stat": "+1 Speed",
+            "playstyle_proficiencies": {"Long Ball Counter": 88, "Quick Counter": 74, "Possession Game": 68, "Out Wide": 75, "Long Ball": 72},
+            "is_active": True,
+        },
+    )
+    assert m1.status_code == 200
+    assert m1.json()["is_active"] is True
+    assert m1.json()["playstyle_proficiencies"]["Long Ball Counter"] == 88
+
+    m2 = client.post(
+        "/api/managers",
+        json={
+            "name": "Xabi Alonso",
+            "booster_stat": "+1 Acceleration",
+            "playstyle_proficiencies": {"Quick Counter": 88, "Possession Game": 85, "Long Ball Counter": 70, "Out Wide": 72, "Long Ball": 62},
+            "is_active": True,
+        },
+    )
+    assert m2.status_code == 200
+    mgr_list = client.get("/api/managers").json()
+    assert mgr_list["total"] == 2
+    assert mgr_list["active_manager"]["name"] == "Xabi Alonso"
+
+    # Re-activate Deschamps
+    act = client.patch(f"/api/managers/{m1.json()['id']}/activate")
+    assert act.status_code == 200
+    assert act.json()["is_active"] is True
+
+    # Save 2 Game Plan presets
+    xi = [
+        {"position_slot": s, "player_name": f"Player {i}", "overall_rating": 90, "playstyle": "Standard", "tactical_role_reason": "Role"}
+        for i, s in enumerate(["GK", "LB", "LCB", "RCB", "RB", "DMF", "LCMF", "RCMF", "LWF", "RWF", "CF"])
+    ]
+    p1 = client.post(
+        "/api/game-plans",
+        json={
+            "name": "Plan A · Division 1",
+            "formation": "4-3-3",
+            "team_playstyle": "Long Ball Counter",
+            "manager_id": m1.json()["id"],
+            "starting_xi": xi,
+            "super_subs": [],
+            "individual_instructions": [{"instruction_type": "Anchoring", "player_name": "Player 5", "reason": "Shield center."}],
+            "is_active": True,
+        },
+    )
+    assert p1.status_code == 200
+    assert p1.json()["formation"] == "4-3-3"
+
+    p2 = client.post(
+        "/api/game-plans",
+        json={
+            "name": "Plan B · Anti-Possession",
+            "formation": "4-2-1-3",
+            "team_playstyle": "Quick Counter",
+            "starting_xi": xi,
+            "super_subs": [],
+            "individual_instructions": [],
+            "is_active": False,
+        },
+    )
+    assert p2.status_code == 200
+    plans_res = client.get("/api/game-plans").json()
+    assert plans_res["total"] == 2
+    assert plans_res["active_plan_id"] == p1.json()["id"]
+
+
+def test_scout_wishlist_recommend_halftime_and_opponent_matchups(client: TestClient):
+    with patch("app.routers.squad.fetch_player_image", new=AsyncMock(return_value=None)):
+        seed_fifteen_players(client)
+
+    # Scout wishlist CRUD
+    w1 = client.post(
+        "/api/scout/wishlist",
+        json={
+            "player_name": "A. Tchouaméni",
+            "position": "DMF",
+            "playstyle": "Anchor Man",
+            "target_role": "Pelapis poros tengah tinggi",
+            "priority": "High",
+            "match_score": 95,
+        },
+    )
+    assert w1.status_code == 200
+    wl = client.get("/api/scout/wishlist").json()
+    assert wl["total"] == 1
+    assert wl["items"][0]["player_name"] == "A. Tchouaméni"
+
+    # Scout recommendation fallback (local tactical when Gemini disabled/mocked)
+    with patch("app.routers.tactics.settings.gemini_api_key", ""):
+        rec = client.post("/api/scout/recommend", json={"playstyle_filter": "Anchor Man"})
+    assert rec.status_code == 200
+    rec_data = rec.json()
+    assert rec_data["source"] == "local_tactical"
+    assert len(rec_data["candidates"]) >= 1
+    assert all(c["player_name"] != "Rodri" for c in rec_data["candidates"])
+
+    # Half-Time Quick Adjuster across losing & winning states
+    ht_losing = client.post(
+        "/api/half-time-adjust",
+        data={"match_state": "losing", "score_line": "0-1", "current_formation": "4-3-3", "current_playstyle": "Long Ball Counter"},
+    )
+    assert ht_losing.status_code == 200
+    ht_data = ht_losing.json()
+    assert ht_data["match_state"] == "losing"
+    assert "Attacking" in ht_data["mentality_advice"]
+    assert len(ht_data["substitutions"]) >= 1
+    assert any(s["is_supersub"] for s in ht_data["substitutions"])
+
+    # Matchup analytics grouping by opponent formation & playstyle
+    mock_analysis = TacticalAnalysisGeminiSchema(
+        match_diagnosis="Opponent 4-2-1-3 QC leaves wide channel open.",
+        opponent_weaknesses=["Wide space", "Single pivot", "High line"],
+        recommended_team_playstyle=TeamPlaystyleRecommendation(
+            playstyle="Long Ball Counter", tactical_reason="Exploit channels."
+        ),
+        recommended_formation="4-3-3",
+        starting_xi=[
+            StartingXIPlayer(position_slot=s, player_name=n, overall_rating=98, playstyle="Standard", tactical_role_reason="Role")
+            for s, n in [
+                ("GK", "M. Neuer"), ("LB", "T. Hernandez"), ("LCB", "W. Saliba"), ("RCB", "R. Araújo"), ("RB", "B. Pavard"),
+                ("DMF", "Rodri"), ("LCMF", "F. Valverde"), ("RCMF", "J. Bellingham"), ("LWF", "Vinícius Jr."), ("RWF", "M. Salah"), ("CF", "K. Mbappé"),
+            ]
+        ],
+        super_subs=[
+            SuperSubRecommendation(player_name="E. Haaland", overall_rating=100, position_slot="CF", playstyle="Fox in the Box", sub_timing="60+", impact_reason="Finish", is_supersub=True)
+        ],
+        individual_instructions=[
+            IndividualInstruction(instruction_type="Anchoring", player_name="Rodri", reason="Protect middle.")
+        ],
+        actionable_tips=["Tip 1", "Tip 2", "Tip 3"],
+    )
+    with patch("app.routers.match.quick_scout_opponent_with_squad", return_value=mock_analysis):
+        rep = client.post(
+            "/api/quick-scout",
+            files={"opponent_image": ("opp.png", make_test_png(), "image/png")},
+        )
+    assert rep.status_code == 200
+    rep_id = rep.json()["report_id"]
+
+    # Update lineup with new formation & playstyle persistence
+    upd_lineup = client.patch(
+        f"/api/analyses/{rep_id}/lineup",
+        json={
+            "starting_xi": rep.json()["starting_xi"],
+            "super_subs": rep.json()["super_subs"],
+            "recommended_formation": "4-2-1-3",
+            "recommended_playstyle": "Quick Counter",
+        },
+    )
+    assert upd_lineup.status_code == 200
+    assert upd_lineup.json()["recommended_formation"] == "4-2-1-3"
+    assert upd_lineup.json()["recommended_team_playstyle"]["playstyle"] == "Quick Counter"
+
+    # Log score + opponent matchup
+    log_res = client.patch(
+        f"/api/analyses/{rep_id}/result",
+        json={
+            "match_result": "Win",
+            "score_for": 3,
+            "score_against": 1,
+            "opponent_formation": "4-2-1-3",
+            "opponent_playstyle": "Quick Counter",
+            "result_notes": "Counter sayap efektif.",
+        },
+    )
+    assert log_res.status_code == 200
+    assert log_res.json()["opponent_formation"] == "4-2-1-3"
+
+    analyses_payload = client.get("/api/analyses").json()
+    matchups = analyses_payload["analytics"]["opponent_matchups"]
+    assert len(matchups) == 1
+    assert matchups[0]["opponent_label"] == "4-2-1-3 Quick Counter"
+    assert matchups[0]["win_rate"] == 100.0
+    assert matchups[0]["best_counter_formation"] == "4-2-1-3"

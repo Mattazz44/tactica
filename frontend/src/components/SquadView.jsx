@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Camera, Plus, RefreshCw, Search, Upload, X } from "lucide-react";
+import { AlertCircle, Camera, Plus, RefreshCw, Search, ShieldCheck, Upload, X } from "lucide-react";
 import {
   deleteSquadPlayer,
   fetchSquad,
@@ -11,7 +11,9 @@ import {
 import { COMMON_PLAYSTYLES, POSITION_FILTERS } from "../lib/formations";
 import { getLineCategory } from "./JerseyBadge";
 import LiveCaptureModal from "./LiveCaptureModal";
+import ManagersModal from "./ManagersModal";
 import PlayerCard from "./PlayerCard";
+import PlayerSkillAdvisorModal from "./PlayerSkillAdvisorModal";
 import UploadDropzone from "./UploadDropzone";
 
 const LINE_FILTERS = [
@@ -28,6 +30,7 @@ const INITIAL_FORM = {
   primary_position: "CF",
   playstyle: "Goal Poacher",
   skillsText: "",
+  live_form: "B",
   is_supersub: false,
   key_strengths: "",
 };
@@ -37,6 +40,11 @@ export default function SquadView({
   onSquadLoaded,
   onRegisterPrimaryAction,
   onAddNotification,
+  managers = [],
+  activeManager = null,
+  onSaveManager,
+  onActivateManager,
+  onDeleteManager,
 }) {
   const [allPlayers, setAllPlayers] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -60,6 +68,13 @@ export default function SquadView({
   const [manualForm, setManualForm] = useState(INITIAL_FORM);
   const [manualSaving, setManualSaving] = useState(false);
   const [manualError, setManualError] = useState("");
+  const [advisorPlayerId, setAdvisorPlayerId] = useState(null);
+  const [managersModalOpen, setManagersModalOpen] = useState(false);
+
+  const advisorPlayer = useMemo(
+    () => allPlayers.find((p) => p.id === advisorPlayerId) || null,
+    [allPlayers, advisorPlayerId]
+  );
 
   async function loadSquad() {
     setLoading(true);
@@ -239,6 +254,7 @@ export default function SquadView({
         primary_position: manualForm.primary_position,
         playstyle: manualForm.playstyle.trim(),
         skills,
+        live_form: manualForm.live_form,
         is_supersub: manualForm.is_supersub,
         key_strengths: manualForm.key_strengths.trim(),
       });
@@ -328,6 +344,15 @@ export default function SquadView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setManagersModalOpen(true)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-ink transition-all duration-200 ease-out hover:-translate-y-0.5 hover:bg-muted"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-accent-dark" aria-hidden="true" />
+            <span>{activeManager ? `Manager: ${activeManager.name}` : "Managers"}</span>
+          </button>
+
           <button
             type="button"
             disabled={refreshingPhotos || totalCount === 0}
@@ -464,6 +489,7 @@ export default function SquadView({
               key={player.id}
               player={player}
               onQuickUpdate={handleQuickUpdate}
+              onOpenSkills={(p) => setAdvisorPlayerId(p.id)}
               onDelete={handleDelete}
               isDeleting={deletingId === player.id}
               isUpdating={updatingId === player.id}
@@ -605,7 +631,7 @@ export default function SquadView({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label htmlFor="player-pos" className="block text-xs font-medium text-ink">
                     Posisi Utama
@@ -626,7 +652,7 @@ export default function SquadView({
 
                 <div>
                   <label htmlFor="player-ovr" className="block text-xs font-medium text-ink">
-                    Overall Rating (OVR)
+                    OVR
                   </label>
                   <input
                     id="player-ovr"
@@ -638,6 +664,24 @@ export default function SquadView({
                     onChange={(e) => setManualForm({ ...manualForm, overall_rating: e.target.value })}
                     className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3 font-mono text-sm text-ink tabular-nums focus:border-accent"
                   />
+                </div>
+
+                <div>
+                  <label htmlFor="player-form" className="block text-xs font-medium text-ink">
+                    Live Form
+                  </label>
+                  <select
+                    id="player-form"
+                    value={manualForm.live_form}
+                    onChange={(e) => setManualForm({ ...manualForm, live_form: e.target.value })}
+                    className="mt-1 min-h-[44px] w-full rounded-xl border border-line bg-canvas px-3 font-mono text-sm font-bold text-ink focus:border-accent"
+                  >
+                    {["A", "B", "C", "D", "E"].map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -716,6 +760,23 @@ export default function SquadView({
           </div>
         </div>
       )}
+      {/* Player Skill & Live Form Advisor Modal */}
+      <PlayerSkillAdvisorModal
+        player={advisorPlayer}
+        onClose={() => setAdvisorPlayerId(null)}
+        onQuickUpdate={handleQuickUpdate}
+        isUpdating={Boolean(advisorPlayer && updatingId === advisorPlayer.id)}
+      />
+
+      {/* My Managers & Proficiency Booster Modal */}
+      <ManagersModal
+        open={managersModalOpen}
+        managers={managers}
+        onClose={() => setManagersModalOpen(false)}
+        onSaveManager={onSaveManager}
+        onActivateManager={onActivateManager}
+        onDeleteManager={onDeleteManager}
+      />
     </div>
   );
 }

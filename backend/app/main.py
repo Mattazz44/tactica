@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db, init_db
 from app.models import Player
-from app.routers import match, squad
+from app.routers import match, squad, tactics
 
 
 @asynccontextmanager
@@ -20,7 +20,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Tactica API",
-    version="1.0.0",
+    version="3.0.0",
     description="Local-network eFootball squad manager and tactical match analyzer powered by Gemini Vision.",
     lifespan=lifespan,
 )
@@ -36,6 +36,7 @@ app.add_middleware(
 
 app.include_router(squad.router)
 app.include_router(match.router)
+app.include_router(tactics.router)
 
 
 def _detect_local_lan_ips() -> list[str]:

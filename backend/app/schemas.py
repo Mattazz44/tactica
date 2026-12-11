@@ -27,6 +27,8 @@ InstructionType = Literal[
 
 MatchOutcomeType = Literal["Win", "Draw", "Loss"]
 AnalysisModeType = Literal["full", "quick_scout"]
+LiveFormGrade = Literal["A", "B", "C", "D", "E"]
+HalfTimeMatchState = Literal["winning", "drawing", "losing"]
 
 
 class ExtractedPlayer(BaseModel):
@@ -48,6 +50,10 @@ class ExtractedPlayer(BaseModel):
         default=False,
         description="True if the player has the Super-sub skill or is explicitly tagged as a Super-sub card.",
     )
+    live_form: LiveFormGrade = Field(
+        default="B",
+        description="Weekly Live Update condition letter visible on the card (A, B, C, D, or E). Default B if not shown.",
+    )
     key_strengths: str = Field(
         description="One concise sentence summarizing the player's main tactical strengths."
     )
@@ -67,6 +73,7 @@ class PlayerUpsertRequest(BaseModel):
     key_strengths: str = Field(min_length=1, max_length=400)
     skills: list[str] = Field(default_factory=list)
     is_supersub: bool = False
+    live_form: LiveFormGrade = "B"
     image_url: str | None = Field(default=None, max_length=4096)
 
 
@@ -78,6 +85,7 @@ class PlayerQuickUpdateRequest(BaseModel):
     key_strengths: str | None = Field(default=None, min_length=1, max_length=400)
     skills: list[str] | None = None
     is_supersub: bool | None = None
+    live_form: LiveFormGrade | None = None
     image_url: str | None = Field(default=None, max_length=4096)
 
 
@@ -93,6 +101,7 @@ class PlayerOut(BaseModel):
     image_url: str | None = None
     skills: list[str] = Field(default_factory=list)
     is_supersub: bool = False
+    live_form: LiveFormGrade = "B"
     created_at: datetime
     updated_at: datetime
 
@@ -247,6 +256,8 @@ class TacticalAnalysisResponse(TacticalAnalysisGeminiSchema):
     score_for: int | None = None
     score_against: int | None = None
     result_notes: str | None = None
+    opponent_formation: str | None = None
+    opponent_playstyle: str | None = None
 
 
 MatchAnalysisResponse = TacticalAnalysisResponse
@@ -257,11 +268,29 @@ class MatchResultUpdateRequest(BaseModel):
     score_for: int | None = Field(default=None, ge=0, le=99)
     score_against: int | None = Field(default=None, ge=0, le=99)
     result_notes: str | None = Field(default=None, max_length=300)
+    opponent_formation: str | None = Field(default=None, max_length=24)
+    opponent_playstyle: str | None = Field(default=None, max_length=48)
 
 
 class LineupSwapUpdateRequest(BaseModel):
     starting_xi: list[StartingXIPlayer] = Field(min_length=11, max_length=11)
     super_subs: list[SuperSubRecommendation] = Field(default_factory=list)
+    recommended_formation: str | None = Field(default=None, max_length=24)
+    recommended_playstyle: TeamPlaystyleName | None = None
+    individual_instructions: list[IndividualInstruction] | None = None
+
+
+class OpponentMatchupStat(BaseModel):
+    opponent_label: str
+    opponent_formation: str
+    opponent_playstyle: str
+    matches: int
+    wins: int
+    draws: int
+    losses: int
+    win_rate: float
+    best_counter_formation: str | None = None
+    best_counter_playstyle: str | None = None
 
 
 class AnalyticsSummary(BaseModel):
@@ -275,9 +304,142 @@ class AnalyticsSummary(BaseModel):
     most_effective_formation_record: str | None = None
     best_team_playstyle: str | None = None
     best_team_playstyle_record: str | None = None
+    opponent_matchups: list[OpponentMatchupStat] = Field(default_factory=list)
 
 
 class MatchReportListResponse(BaseModel):
     total: int
     analytics: AnalyticsSummary
     reports: list[TacticalAnalysisResponse]
+
+
+class ManagerCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    booster_stat: str = Field(default="+1 Speed", min_length=1, max_length=80)
+    playstyle_proficiencies: dict[str, int] = Field(default_factory=dict)
+    is_active: bool = True
+
+
+class ManagerOut(BaseModel):
+    id: int
+    name: str
+    booster_stat: str
+    playstyle_proficiencies: dict[str, int]
+    is_active: bool
+    created_at: datetime
+
+
+class ManagerListResponse(BaseModel):
+    total: int
+    active_manager: ManagerOut | None = None
+    managers: list[ManagerOut]
+
+
+class GamePlanUpsertRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    formation: str = Field(default="4-3-3", min_length=3, max_length=24)
+    team_playstyle: TeamPlaystyleName = "Long Ball Counter"
+    manager_id: int | None = None
+    starting_xi: list[StartingXIPlayer] = Field(min_length=11, max_length=11)
+    super_subs: list[SuperSubRecommendation] = Field(default_factory=list)
+    individual_instructions: list[IndividualInstruction] = Field(default_factory=list)
+    is_active: bool = True
+
+
+class GamePlanOut(BaseModel):
+    id: int
+    name: str
+    formation: str
+    team_playstyle: TeamPlaystyleName
+    manager_id: int | None = None
+    starting_xi: list[StartingXIPlayer]
+    super_subs: list[SuperSubRecommendation]
+    individual_instructions: list[IndividualInstruction]
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class GamePlanListResponse(BaseModel):
+    total: int
+    active_plan_id: int | None = None
+    plans: list[GamePlanOut]
+
+
+class ScoutWishlistCreateRequest(BaseModel):
+    player_name: str = Field(min_length=1, max_length=120)
+    position: str = Field(min_length=2, max_length=12)
+    playstyle: str = Field(min_length=1, max_length=80)
+    target_role: str = Field(default="", max_length=200)
+    priority: Literal["High", "Medium"] = "High"
+    match_score: int = Field(default=92, ge=50, le=99)
+
+
+class ScoutWishlistItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    player_name: str
+    position: str
+    playstyle: str
+    target_role: str
+    priority: str
+    match_score: int
+    created_at: datetime
+
+
+class ScoutWishlistListResponse(BaseModel):
+    total: int
+    items: list[ScoutWishlistItemOut]
+
+
+class ScoutCandidateRecommendation(BaseModel):
+    player_name: str
+    position: str
+    playstyle: str
+    card_tier: str = Field(default="Standard GP / Featured")
+    height_cm: str = Field(default="185 cm")
+    key_attrs: list[str] = Field(default_factory=list)
+    match_score: int = Field(ge=60, le=99)
+    fit_reason: str
+
+
+class ScoutRecommendRequest(BaseModel):
+    playstyle_filter: str | None = Field(default=None, max_length=60)
+    position_filter: str | None = Field(default=None, max_length=16)
+    query: str | None = Field(default=None, max_length=120)
+
+
+class ScoutRecommendResponse(BaseModel):
+    source: Literal["gemini", "local_tactical"]
+    gap_headline: str
+    gap_reason: str
+    candidates: list[ScoutCandidateRecommendation]
+
+
+class HalfTimeSubstitution(BaseModel):
+    sub_out: str
+    sub_in: str
+    position_slot: str
+    playstyle: str
+    minute_window: str
+    is_supersub: bool = False
+    reason: str
+
+
+class HalfTimeInstructionChange(BaseModel):
+    action: Literal["Aktifkan", "Matikan"]
+    instruction_type: InstructionType
+    player_name: str
+    reason: str
+
+
+class HalfTimeAdjustResponse(BaseModel):
+    source: Literal["gemini", "local_tactical"]
+    match_state: HalfTimeMatchState
+    score_line: str
+    mentality_advice: str
+    headline_verdict: str
+    substitutions: list[HalfTimeSubstitution]
+    instruction_changes: list[HalfTimeInstructionChange]
+    quick_tips: list[str]

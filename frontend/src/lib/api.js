@@ -155,3 +155,134 @@ export async function deleteSavedAnalysis(reportId) {
     await fetch(`${getApiBaseUrl()}/api/analyses/${reportId}`, { method: "DELETE" })
   );
 }
+
+// ==================== MANAGERS & BOOSTER ====================
+
+export async function fetchManagers() {
+  return parseResponse(await fetch(`${getApiBaseUrl()}/api/managers`));
+}
+
+export async function upsertManager(payload) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/managers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function activateManager(managerId) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/managers/${managerId}/activate`, {
+      method: "PATCH",
+    })
+  );
+}
+
+export async function deleteManager(managerId) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/managers/${managerId}`, {
+      method: "DELETE",
+    })
+  );
+}
+
+// ==================== MULTI-GAME PLAN SLOTS ====================
+
+export async function fetchGamePlans() {
+  return parseResponse(await fetch(`${getApiBaseUrl()}/api/game-plans`));
+}
+
+export async function upsertGamePlan(payload) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/game-plans`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function activateGamePlan(planId) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/game-plans/${planId}/activate`, {
+      method: "PATCH",
+    })
+  );
+}
+
+export async function deleteGamePlan(planId) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/game-plans/${planId}`, {
+      method: "DELETE",
+    })
+  );
+}
+
+// ==================== SCOUT WISHLIST & AI RECOMMENDER ====================
+
+export async function fetchScoutWishlist() {
+  return parseResponse(await fetch(`${getApiBaseUrl()}/api/scout/wishlist`));
+}
+
+export async function addScoutWishlistItem(payload) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/scout/wishlist`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function deleteScoutWishlistItem(itemId) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/scout/wishlist/${itemId}`, {
+      method: "DELETE",
+    })
+  );
+}
+
+export async function fetchScoutRecommendations(payload = {}) {
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/scout/recommend`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+// ==================== HALF-TIME QUICK ADJUSTER ====================
+
+export async function fetchHalfTimeAdjust({
+  matchState = "drawing",
+  scoreLine = "0-0",
+  currentFormation = "4-3-3",
+  currentPlaystyle = "Long Ball Counter",
+  currentXI = [],
+  currentBench = [],
+  statsImage = null,
+}) {
+  const formData = new FormData();
+  formData.append("match_state", matchState);
+  formData.append("score_line", scoreLine);
+  formData.append("current_formation", currentFormation);
+  formData.append("current_playstyle", currentPlaystyle);
+  if (currentXI.length > 0) {
+    formData.append("current_xi_json", JSON.stringify(currentXI));
+  }
+  if (currentBench.length > 0) {
+    formData.append("current_bench_json", JSON.stringify(currentBench));
+  }
+  if (statsImage) {
+    formData.append("stats_image", statsImage);
+  }
+  return parseResponse(
+    await fetch(`${getApiBaseUrl()}/api/half-time-adjust`, {
+      method: "POST",
+      body: formData,
+    })
+  );
+}

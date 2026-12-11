@@ -12,7 +12,7 @@ from app.config import DEFAULT_GEMINI_FALLBACK_MODELS, settings
 
 logger = logging.getLogger(__name__)
 
-THESPORTSDB_SEARCH_URL = "https://www.thesportsdb.com/api/v1/json/3/searchplayers.php"
+THESPORTSDB_SEARCH_URL = "https://www.thesportsdb.com/api/v1/json/123/searchplayers.php"
 
 # Cache expanded full names in memory to avoid repeating lookups.
 _FULL_NAME_CACHE: dict[str, str] = {}

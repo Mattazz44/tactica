@@ -1,13 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  activateGamePlan,
+  activateManager,
+  addScoutWishlistItem,
+  deleteGamePlan,
+  deleteManager,
   deleteSavedAnalysis,
+  deleteScoutWishlistItem,
+  fetchGamePlans,
   fetchHealth,
+  fetchManagers,
   fetchNetworkInfo,
   fetchSavedAnalyses,
+  fetchScoutWishlist,
   fetchSquad,
   updateMatchResult,
+  upsertGamePlan,
+  upsertManager,
 } from "./lib/api";
 import LandingView from "./components/LandingView";
+import ManagersModal from "./components/ManagersModal";
 import MatchAnalyzerView from "./components/MatchAnalyzerView";
 import NavigationShell from "./components/NavigationShell";
 import PitchView from "./components/PitchView";
@@ -30,6 +42,17 @@ export default function App() {
   const [reportsLoading, setReportsLoading] = useState(true);
   const [reportsError, setReportsError] = useState("");
   const [activeReport, setActiveReport] = useState(null);
+
+  const [managers, setManagers] = useState([]);
+  const [activeManager, setActiveManager] = useState(null);
+  const [managersModalOpen, setManagersModalOpen] = useState(false);
+
+  const [gamePlans, setGamePlans] = useState([]);
+  const [activeGamePlan, setActiveGamePlan] = useState(null);
+
+  const [scoutWishlist, setScoutWishlist] = useState([]);
+  const [pitchContext, setPitchContext] = useState(null);
+  const [pendingHalfTimeSubs, setPendingHalfTimeSubs] = useState(null);
 
   const [primaryAction, setPrimaryAction] = useState(null);
   const primaryActionClickRef = useRef(null);
@@ -68,6 +91,30 @@ export default function App() {
 
   const markAllRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+  }, []);
+
+  const loadTacticalExtras = useCallback(async () => {
+    try {
+      const [mgrRes, planRes, wlRes] = await Promise.all([
+        fetchManagers().catch(() => ({ managers: [], active_manager: null })),
+        fetchGamePlans().catch(() => ({ plans: [], active_plan_id: null })),
+        fetchScoutWishlist().catch(() => ({ items: [] })),
+      ]);
+      setManagers(mgrRes.managers || []);
+      setActiveManager(mgrRes.active_manager || null);
+      const loadedPlans = planRes.plans || [];
+      setGamePlans(loadedPlans);
+      setActiveGamePlan((current) => {
+        if (current) {
+          const refreshed = loadedPlans.find((p) => p.id === current.id);
+          if (refreshed) return refreshed;
+        }
+        return loadedPlans.find((p) => p.is_active) || null;
+      });
+      setScoutWishlist(wlRes.items || []);
+    } catch {
+      // Optional extras degrade silently when backend offline.
+    }
   }, []);
 
   const loadMetadata = useCallback(async () => {
@@ -137,25 +184,8 @@ export default function App() {
   useEffect(() => {
     loadMetadata();
     loadReports();
-  }, [loadMetadata, loadReports]);
-
-  const handleAnalysisComplete = useCallback(
-    (newReport) => {
-      setActiveReport(newReport);
-      loadReports();
-    },
-    [loadReports]
-  );
-
-  const handleReportUpdated = useCallback(
-    (updatedReport) => {
-      setActiveReport((current) =>
-        current && current.report_id === updatedReport.report_id ? updatedReport : current
-      );
-      loadReports();
-    },
-    [loadReports]
-  );
+    loadTacticalExtras();
+  }, [loadMetadata, loadReports, loadTacticalExtras]);
 
   const enterWorkspace = useCallback((targetTab = "pitch") => {
     const safeTab = WORKSPACE_TABS.has(targetTab) ? targetTab : "pitch";
@@ -184,6 +214,108 @@ export default function App() {
   const handleOpenSquad = useCallback(() => enterWorkspace("squad"), [enterWorkspace]);
   const handleOpenPitch = useCallback(() => enterWorkspace("pitch"), [enterWorkspace]);
   const handleOpenAnalyzer = useCallback(() => enterWorkspace("analyzer"), [enterWorkspace]);
+
+  const handleAnalysisComplete = useCallback(
+    (newReport) => {
+      setActiveGamePlan(null);
+      setActiveReport(newReport);
+      loadReports();
+    },
+    [loadReports]
+  );
+
+  const handleReportUpdated = useCallback(
+    (updatedReport) => {
+      setActiveReport((current) =>
+        current && current.report_id === updatedReport.report_id ? updatedReport : current
+      );
+      loadReports();
+    },
+    [loadReports]
+  );
+
+  const handleSaveManager = useCallback(
+    async (payload) => {
+      const saved = await upsertManager(payload);
+      await loadTacticalExtras();
+      addNotification(`Manager ${saved.name} (${saved.booster_stat}) diaktifkan`);
+      return saved;
+    },
+    [loadTacticalExtras, addNotification]
+  );
+
+  const handleActivateManager = useCallback(
+    async (managerId) => {
+      const activated = await activateManager(managerId);
+      await loadTacticalExtras();
+      addNotification(`Manager ${activated.name} aktif`);
+    },
+    [loadTacticalExtras, addNotification]
+  );
+
+  const handleDeleteManager = useCallback(
+    async (managerId) => {
+      await deleteManager(managerId);
+      await loadTacticalExtras();
+    },
+    [loadTacticalExtras]
+  );
+
+  const handleSaveGamePlan = useCallback(
+    async (payload) => {
+      const saved = await upsertGamePlan(payload);
+      setActiveGamePlan(saved);
+      await loadTacticalExtras();
+      return saved;
+    },
+    [loadTacticalExtras]
+  );
+
+  const handleSelectGamePlan = useCallback(
+    async (plan) => {
+      const activated = await activateGamePlan(plan.id);
+      setActiveGamePlan(activated);
+      await loadTacticalExtras();
+    },
+    [loadTacticalExtras]
+  );
+
+  const handleDeleteGamePlan = useCallback(
+    async (planId) => {
+      await deleteGamePlan(planId);
+      setActiveGamePlan((curr) => (curr && curr.id === planId ? null : curr));
+      await loadTacticalExtras();
+    },
+    [loadTacticalExtras]
+  );
+
+  const handleAddWishlist = useCallback(
+    async (payload) => {
+      await addScoutWishlistItem(payload);
+      await loadTacticalExtras();
+    },
+    [loadTacticalExtras]
+  );
+
+  const handleRemoveWishlist = useCallback(
+    async (itemId) => {
+      await deleteScoutWishlistItem(itemId);
+      await loadTacticalExtras();
+    },
+    [loadTacticalExtras]
+  );
+
+  const handleApplyHalfTimeSubs = useCallback(
+    (subs) => {
+      setPendingHalfTimeSubs(subs);
+      enterWorkspace("pitch");
+    },
+    [enterWorkspace]
+  );
+
+  const handleConsumeHalfTimeSubs = useCallback(() => {
+    setPendingHalfTimeSubs(null);
+  }, []);
 
   async function handleUpdateReportResult(reportId, payload) {
     const updated = await updateMatchResult(reportId, payload);
@@ -223,6 +355,9 @@ export default function App() {
       {activeTab === "scout" && (
         <QuickScoutView
           squadPlayers={squadPlayers}
+          wishlist={scoutWishlist}
+          onAddWishlist={handleAddWishlist}
+          onRemoveWishlist={handleRemoveWishlist}
           onRegisterPrimaryAction={registerPrimaryAction}
           onAddNotification={addNotification}
         />
@@ -234,6 +369,11 @@ export default function App() {
           onSquadLoaded={setSquadPlayers}
           onRegisterPrimaryAction={registerPrimaryAction}
           onAddNotification={addNotification}
+          managers={managers}
+          activeManager={activeManager}
+          onSaveManager={handleSaveManager}
+          onActivateManager={handleActivateManager}
+          onDeleteManager={handleDeleteManager}
         />
       )}
 
@@ -241,6 +381,16 @@ export default function App() {
         <PitchView
           activeReport={activeReport}
           squadPlayers={squadPlayers}
+          activeManager={activeManager}
+          gamePlans={gamePlans}
+          activeGamePlan={activeGamePlan}
+          pendingHalfTimeSubs={pendingHalfTimeSubs}
+          onConsumeHalfTimeSubs={handleConsumeHalfTimeSubs}
+          onSelectGamePlan={handleSelectGamePlan}
+          onSaveGamePlan={handleSaveGamePlan}
+          onDeleteGamePlan={handleDeleteGamePlan}
+          onOpenManagersModal={() => setManagersModalOpen(true)}
+          onPitchContextChange={setPitchContext}
           onReportUpdated={handleReportUpdated}
           onRegisterPrimaryAction={registerPrimaryAction}
           onAddNotification={addNotification}
@@ -252,7 +402,9 @@ export default function App() {
         <MatchAnalyzerView
           squadCount={squadCount}
           activeReport={activeReport}
+          pitchContext={pitchContext}
           onAnalysisComplete={handleAnalysisComplete}
+          onApplyHalfTimeSubs={handleApplyHalfTimeSubs}
           onOpenPitch={handleOpenPitch}
           onOpenSquad={handleOpenSquad}
           onRegisterPrimaryAction={registerPrimaryAction}
@@ -268,6 +420,7 @@ export default function App() {
           error={reportsError}
           onRefresh={loadReports}
           onOpenReportInPitch={(report) => {
+            setActiveGamePlan(null);
             setActiveReport(report);
             enterWorkspace("pitch");
           }}
@@ -277,6 +430,16 @@ export default function App() {
           onRegisterPrimaryAction={registerPrimaryAction}
         />
       )}
+
+      {/* Shared Managers Modal accessible directly from Pitch */}
+      <ManagersModal
+        open={managersModalOpen}
+        managers={managers}
+        onClose={() => setManagersModalOpen(false)}
+        onSaveManager={handleSaveManager}
+        onActivateManager={handleActivateManager}
+        onDeleteManager={handleDeleteManager}
+      />
     </NavigationShell>
   );
 }

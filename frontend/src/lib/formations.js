@@ -765,3 +765,175 @@ export function deriveDynamicInstructions(startingXI = [], teamPlaystyle = "Long
 
   return instructions;
 }
+
+export const FORMATION_OPTIONS = [
+  { id: "4-3-3", label: "4-3-3", hint: "Segitiga tengah lebar & 2 winger", slots: ["GK", "LB", "LCB", "RCB", "RB", "DMF", "LCMF", "RCMF", "LWF", "RWF", "CF"] },
+  { id: "4-2-1-3", label: "4-2-1-3", hint: "Double pivot aman + 1 AMF kreatif", slots: ["GK", "LB", "LCB", "RCB", "RB", "LDMF", "RDMF", "AMF", "LWF", "RWF", "CF"] },
+  { id: "4-2-3-1", label: "4-2-3-1", hint: "Kontrol lini tengah & blok kompak", slots: ["GK", "LB", "LCB", "RCB", "RB", "LDMF", "RDMF", "LMF", "AMF", "RMF", "CF"] },
+  { id: "3-5-2", label: "3-5-2", hint: "3 bek tengah, 2 wing-back & duet striker", slots: ["GK", "LCB", "CCB", "RCB", "LWB", "DMF", "LCMF", "RCMF", "RWB", "LCF", "RCF"] },
+  { id: "4-4-2", label: "4-4-2", hint: "Klasik 2 striker & 4 gelandang sejajar", slots: ["GK", "LB", "LCB", "RCB", "RB", "LMF", "LCMF", "RCMF", "RMF", "LCF", "RCF"] },
+];
+
+export function remapStartingXIToFormation(startingXI = [], targetFormation = "4-3-3") {
+  const tpl = FORMATION_OPTIONS.find((f) => f.id === targetFormation) || FORMATION_OPTIONS[0];
+  if (!startingXI.length) return [];
+
+  const pool = startingXI.map((p) => ({ ...p, _origSlot: canonicalSlot(p.position_slot) }));
+  const used = new Set();
+
+  const slotPrefs = {
+    GK: ["GK"],
+    LB: ["LB", "LWB", "CB", "LCB", "RB"],
+    LWB: ["LWB", "LB", "LMF", "LWF", "RB"],
+    LCB: ["LCB", "CB", "CCB", "RCB", "LB", "DMF"],
+    CCB: ["CCB", "CB", "LCB", "RCB", "DMF"],
+    RCB: ["RCB", "CB", "CCB", "LCB", "RB", "DMF"],
+    RB: ["RB", "RWB", "CB", "RCB", "LB"],
+    RWB: ["RWB", "RB", "RMF", "RWF", "LB"],
+    DMF: ["DMF", "LDMF", "RDMF", "LCMF", "CMF", "CB"],
+    LDMF: ["LDMF", "DMF", "LCMF", "CMF", "RDMF", "CB"],
+    RDMF: ["RDMF", "DMF", "RCMF", "CMF", "LDMF", "CB"],
+    LCMF: ["LCMF", "CMF", "AMF", "LDMF", "DMF", "LMF"],
+    RCMF: ["RCMF", "CMF", "AMF", "RDMF", "DMF", "RMF"],
+    AMF: ["AMF", "LAMF", "RAMF", "LCMF", "RCMF", "CMF", "SS", "CF"],
+    LMF: ["LMF", "LWF", "LWB", "LCMF", "AMF", "LB"],
+    RMF: ["RMF", "RWF", "RWB", "RCMF", "AMF", "RB"],
+    LWF: ["LWF", "LMF", "SS", "CF", "LCF", "AMF"],
+    RWF: ["RWF", "RMF", "SS", "CF", "RCF", "AMF"],
+    CF: ["CF", "LCF", "RCF", "SS", "LWF", "RWF", "AMF"],
+    LCF: ["LCF", "CF", "LWF", "SS", "RCF", "AMF"],
+    RCF: ["RCF", "CF", "RWF", "SS", "LCF", "AMF"],
+  };
+
+  return tpl.slots.map((slot) => {
+    const prefs = slotPrefs[slot] || [slot];
+    let pickedIdx = -1;
+    for (const pref of prefs) {
+      pickedIdx = pool.findIndex((p, i) => !used.has(i) && p._origSlot === pref);
+      if (pickedIdx !== -1) break;
+    }
+    if (pickedIdx === -1) {
+      pickedIdx = pool.findIndex((_, i) => !used.has(i));
+    }
+    if (pickedIdx === -1) return null;
+    used.add(pickedIdx);
+    const { _origSlot, ...cleanPlayer } = pool[pickedIdx];
+    return { ...cleanPlayer, position_slot: slot };
+  }).filter(Boolean);
+}
+
+const SKILL_ADVICE_BY_STYLE = {
+  "goal poacher": [
+    { skill: "First-time Shot", reason: "Eksekusi sentuhan pertama instan saat menerima umpan terobosan." },
+    { skill: "Double Touch", reason: "Membuka ruang tembak 1v1 cepat di tepi kotak penalti." },
+    { skill: "Through Passing", reason: "Mempermudah kombinasi 1-2 balik ke winger yang ikut menusuk." },
+    { skill: "Fighting Spirit", reason: "Menjaga akurasi tembakan meski mendapat body-check bek lawan." },
+    { skill: "Outside Curler", reason: "Memperluas sudut finishing tanpa tergantung kaki lemah." },
+  ],
+  "fox in the box": [
+    { skill: "First-time Shot", reason: "Memaksimalkan peluang bola pantul dan umpan tarik di kotak 6 yard." },
+    { skill: "Aerial Superiority", reason: "Dominasi duel sundulan pada skema Out Wide dan tendangan sudut." },
+    { skill: "Acrobatic Finishing", reason: "Menyelesaikan umpan silang sulit dalam posisi badan tidak ideal." },
+    { skill: "One-touch Pass", reason: "Memantulkan bola cepat ke Hole Player atau winger dari garis depan." },
+    { skill: "Super-sub", reason: "Menaikkan performa fisik & finishing drastis jika masuk babak kedua." },
+  ],
+  "prolific winger": [
+    { skill: "Double Touch", reason: "Senjata utama melewati bek sayap pada situasi isolasi 1v1." },
+    { skill: "Pinpoint Crossing", reason: "Menghasilkan umpan silang tajam melengkung ke kotak penalti." },
+    { skill: "One-touch Pass", reason: "Mempercepat kombinasi segitiga di sisi sayap sebelum bek menutup." },
+    { skill: "Long-Range Curled", reason: "Ancaman cut-inside melengkung ke tiang jauh saat ruang terbuka." },
+    { skill: "Outside Curler", reason: "Umpan silang dan tembakan akurat dari sisi kaki dominan." },
+  ],
+  "roaming flank": [
+    { skill: "Long-Range Curled", reason: "Memaksimalkan tembakan melengkung usai menusuk ke half-space." },
+    { skill: "Double Touch", reason: "Transisi cepat dari garis tepi masuk ke jalur tembak tengah." },
+    { skill: "Through Passing", reason: "Menyuplai umpan terobosan pendek ke striker Goal Poacher." },
+    { skill: "First-time Shot", reason: "Menyelesaikan umpan switch diagonal langsung tanpa kontrol lama." },
+    { skill: "One-touch Pass", reason: "Menjaga tempo kombinasi cepat di area padat depan kotak penalti." },
+  ],
+  "hole player": [
+    { skill: "First-time Shot", reason: "Kritis untuk menyelesaikan tusukan lini kedua ke dalam kotak penalti." },
+    { skill: "Double Touch", reason: "Melewati DMF lawan di ruang sempit Zone 14." },
+    { skill: "Through Passing", reason: "Membelah garis bek tengah lawan untuk striker utama." },
+    { skill: "One-touch Pass", reason: "Menjaga aliran 1-2 kilat tanpa kehilangan momentum serangan." },
+    { skill: "Fighting Spirit", reason: "Menahan kelelahan stamina agar tusukan menit akhir tetap tajam." },
+  ],
+  "creative playmaker": [
+    { skill: "Through Passing", reason: "Mempertajam akurasi umpan terobosan mendatar maupun lambung." },
+    { skill: "One-touch Pass", reason: "Keluar dari tekanan pressing tinggi hanya dalam satu sentuhan." },
+    { skill: "Double Touch", reason: "Menciptakan sudut umpan baru saat dikawal ketat gelandang lawan." },
+    { skill: "Weighted Pass", reason: "Mengatur back-spin umpan jauh agar mudah dikontrol penyerang." },
+    { skill: "Long-Range Shooting", reason: "Menghukum lawan yang terlalu dalam menjaga kotak penalti." },
+  ],
+  "box-to-box": [
+    { skill: "Interception", reason: "Memutus jalur umpan lawan saat naik turun membantu pressing." },
+    { skill: "One-touch Pass", reason: "Mempercepat transisi dari rebut bola ke serangan balik." },
+    { skill: "Through Passing", reason: "Membuka jalur lari winger dan CF saat transisi cepat." },
+    { skill: "Fighting Spirit", reason: "Menjaga konsistensi akurasi meski stamina terkuras di babak kedua." },
+    { skill: "Blocker", reason: "Menutup tembakan jarak jauh lawan di depan kotak penalti." },
+  ],
+  orchestrator: [
+    { skill: "One-touch Pass", reason: "Menjaga sirkulasi bola tetap mulus di bawah tekanan tinggi." },
+    { skill: "Through Passing", reason: "Meluncurkan umpan diagonal pemecah blok dari area dalam." },
+    { skill: "Interception", reason: "Membantu membaca dan memotong serangan balik tengah." },
+    { skill: "Weighted Pass", reason: "Presisi kontrol umpan panjang ke sisi sayap kosong." },
+    { skill: "Blocker", reason: "Perlindungan tambahan saat ikut mengawal transisi lawan." },
+  ],
+  "anchor man": [
+    { skill: "Interception", reason: "Wajib dimiliki poros tengah untuk memotong umpan terobosan lurus." },
+    { skill: "Blocker", reason: "Meningkatkan jangkauan blokir tembakan dan umpan potong di Zone 14." },
+    { skill: "Aerial Superiority", reason: "Memenangkan duel udara dari tendangan gawang dan bola kedua." },
+    { skill: "One-touch Pass", reason: "Mengalirkan bola aman ke depan begitu berhasil merebut penguasaan." },
+    { skill: "Track Back", reason: "Respons lebih agresif mengejar gelandang serang lawan di belakang." },
+  ],
+  "build up": [
+    { skill: "Interception", reason: "Memotong umpan terobosan ke belakang garis pertahanan." },
+    { skill: "Blocker", reason: "Memperbesar area blok tembakan di dalam kotak penalti." },
+    { skill: "Aerial Superiority", reason: "Mengamankan duel udara melawan penyerang target berpostur tinggi." },
+    { skill: "Man Marking", reason: "Menempel ketat pergerakan striker agar tidak bebas menerima bola." },
+    { skill: "One-touch Pass", reason: "Mencegah kehilangan bola fatal saat lawan melakukan pressing depan." },
+  ],
+  destroyer: [
+    { skill: "Blocker", reason: "Menutup jalur tembakan ketika melakukan duel agresif ke depan." },
+    { skill: "Interception", reason: "Memperkuat tingkat keberhasilan tekel antisipasi di garis tengah." },
+    { skill: "Aerial Superiority", reason: "Menang duel fisik udara pada skema umpan silang dan set-piece." },
+    { skill: "Sliding Tackle", reason: "Opsi penyelamatan terakhir yang bersih saat mengejar striker cepat." },
+    { skill: "Acrobatic Clearance", reason: "Sapu bersih cepat dari posisi badan terjatuh di kotak penalti." },
+  ],
+  "offensive full-back": [
+    { skill: "Pinpoint Crossing", reason: "Memaksimalkan efektivitas overlap dengan umpan silang presisi." },
+    { skill: "Interception", reason: "Memutus umpan sayap lawan saat kembali ke posisi bertahan." },
+    { skill: "Blocker", reason: "Menutup upaya cut-inside dan umpan tarik winger lawan." },
+    { skill: "Through Passing", reason: "Menghubungkan jalur lari winger di koridor garis tepi." },
+    { skill: "Fighting Spirit", reason: "Menjaga tenaga sprint naik-turun sepanjang laga." },
+  ],
+  "defensive full-back": [
+    { skill: "Man Marking", reason: "Mengunci winger cepat lawan agar tidak leluasa berduel 1v1." },
+    { skill: "Interception", reason: "Membaca umpan diagonal lawan yang diarahkan ke sisi sayap." },
+    { skill: "Blocker", reason: "Memblok tembakan melengkung dan umpan tarik di tiang jauh." },
+    { skill: "Aerial Superiority", reason: "Mengamankan duel sundulan tiang jauh dari umpan silang lawan." },
+    { skill: "One-touch Pass", reason: "Distribusi awal cepat keluar dari tekanan di sisi lapangan." },
+  ],
+  goalkeeper: [
+    { skill: "GK Low Punt", reason: "Meluncurkan serangan balik cepat mendatar langsung ke lini depan." },
+    { skill: "GK Long Throw", reason: "Memulai transisi cepat lewat lemparan akurat ke gelandang sayap." },
+    { skill: "GK Penalty Saver", reason: "Meningkatkan refleks penyelamatan pada momen penalti krusial." },
+    { skill: "GK High Punt", reason: "Opsi distribusi jauh ke striker target saat lawan pressing penuh." },
+    { skill: "Fighting Spirit", reason: "Menjaga ketenangan antisipasi tembakan beruntun di menit akhir." },
+  ],
+};
+
+export function getRecommendedSkills(playstyle = "", position = "") {
+  const s = String(playstyle || "").toLowerCase();
+  const pos = canonicalSlot(position);
+  if (pos === "GK" || s.includes("goalkeeper")) return SKILL_ADVICE_BY_STYLE.goalkeeper;
+  for (const [key, list] of Object.entries(SKILL_ADVICE_BY_STYLE)) {
+    if (s.includes(key)) return list;
+  }
+  if (["CB", "LCB", "RCB"].includes(pos)) return SKILL_ADVICE_BY_STYLE["build up"];
+  if (["LB", "RB", "LWB", "RWB"].includes(pos)) return SKILL_ADVICE_BY_STYLE["offensive full-back"];
+  if (pos === "DMF") return SKILL_ADVICE_BY_STYLE["anchor man"];
+  if (["CMF", "AMF"].includes(pos)) return SKILL_ADVICE_BY_STYLE["hole player"];
+  if (["LWF", "RWF"].includes(pos)) return SKILL_ADVICE_BY_STYLE["prolific winger"];
+  return SKILL_ADVICE_BY_STYLE["goal poacher"];
+}

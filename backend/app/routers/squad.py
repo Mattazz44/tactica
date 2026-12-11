@@ -40,6 +40,7 @@ def upsert_player_record(
     key_strengths: str,
     skills: list[str] | None = None,
     is_supersub: bool = False,
+    live_form: str = "B",
     image_url: str | None = None,
     preserve_existing_supersub: bool = False,
 ) -> tuple[Player, bool]:
@@ -48,6 +49,7 @@ def upsert_player_record(
         raise HTTPException(status_code=400, detail="Player name must contain alphanumeric characters.")
 
     clean_image_url = image_url.strip() if image_url and image_url.strip() else None
+    clean_form = live_form.upper() if live_form and live_form.upper() in ("A", "B", "C", "D", "E") else "B"
 
     existing = db.execute(select(Player).where(Player.normalized_name == norm)).scalar_one_or_none()
     if existing:
@@ -64,6 +66,8 @@ def upsert_player_record(
         existing.key_strengths = key_strengths.strip()
         existing.skills = norm_skills
         existing.is_supersub = final_super
+        if not preserve_existing_supersub or not existing.live_form:
+            existing.live_form = clean_form
         if clean_image_url is not None:
             existing.image_url = clean_image_url
         db.flush()
@@ -79,6 +83,7 @@ def upsert_player_record(
         key_strengths=key_strengths.strip(),
         image_url=clean_image_url,
         is_supersub=final_super,
+        live_form=clean_form,
     )
     player.skills = norm_skills
     db.add(player)
@@ -157,6 +162,7 @@ async def upload_squad_screenshots(
             key_strengths=item.key_strengths,
             skills=item.skills,
             is_supersub=item.is_supersub,
+            live_form=item.live_form,
             preserve_existing_supersub=True,
         )
         if was_created:
@@ -219,6 +225,7 @@ async def upsert_single_player(
         key_strengths=payload.key_strengths,
         skills=payload.skills,
         is_supersub=payload.is_supersub,
+        live_form=payload.live_form,
         image_url=payload.image_url,
         preserve_existing_supersub=False,
     )
@@ -268,6 +275,8 @@ async def quick_update_player(
         player.playstyle = payload.playstyle.strip()
     if payload.key_strengths is not None:
         player.key_strengths = payload.key_strengths.strip()
+    if payload.live_form is not None:
+        player.live_form = payload.live_form
 
     if payload.image_url is not None:
         cleaned_img = payload.image_url.strip()
